@@ -42,11 +42,11 @@ advisory today; new code should still aim to type-check cleanly.
 
 ## Adding a scanning module
 
-1. Create `src/modules/<name>_scanner.py`.
+1. Create `src/sentinel_dast/modules/<name>_scanner.py`.
 2. Subclass `BaseScanner` and implement `async def scan(self, url, progress_callback=None)`.
-3. Register it in `MODULE_REGISTRY` in `src/core/scanner_engine.py`:
+3. Register it in `MODULE_REGISTRY` in `src/sentinel_dast/core/scanner_engine.py`:
    ```python
-   "my_scanner": ("src.modules.my_scanner", "MyScanner"),
+   "my_scanner": ("sentinel_dast.modules.my_scanner", "MyScanner"),
    ```
 4. Add a unit test under `tests/unit/`.
 5. Return findings through `_create_vulnerability`. Set `severity` yourself.

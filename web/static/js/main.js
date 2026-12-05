@@ -1,5 +1,5 @@
 /**
- * SENTINEL v6.0.0 — Web Dashboard
+ * SENTINEL Web Dashboard
  */
 
 document.addEventListener('DOMContentLoaded', () => {

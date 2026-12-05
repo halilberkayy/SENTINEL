@@ -6,10 +6,10 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from src.core.config import Config
-from src.core.scanner_engine import ScannerEngine
-from src.modules.sqli_scanner import SQLIScanner
-from src.modules.xss_scanner import XSSScanner
+from sentinel_dast.core.config import Config
+from sentinel_dast.core.scanner_engine import ScannerEngine
+from sentinel_dast.modules.sqli_scanner import SQLIScanner
+from sentinel_dast.modules.xss_scanner import XSSScanner
 
 
 @pytest.fixture
@@ -98,8 +98,8 @@ def test_url_validation():
 
 def test_payload_database():
     """Test payload database loading."""
-    from src.payloads.sqli_payloads import SQLIPayloads
-    from src.payloads.xss_payloads import XSSPayloads
+    from sentinel_dast.payloads.sqli_payloads import SQLIPayloads
+    from sentinel_dast.payloads.xss_payloads import XSSPayloads
 
     xss_payloads = XSSPayloads()
     sqli_payloads = SQLIPayloads()
@@ -118,7 +118,7 @@ def test_payload_database():
 
 def test_wordlist_loading():
     """Test wordlist loading."""
-    from src.payloads.wordlists import Wordlists
+    from sentinel_dast.payloads.wordlists import Wordlists
 
     wordlists = Wordlists()
     # Test getting directories
@@ -141,7 +141,7 @@ async def test_scanner_engine_initialization(mock_config):
 
 def test_vulnerability_creation():
     """Test vulnerability object creation."""
-    from src.modules.base_scanner import Vulnerability
+    from sentinel_dast.modules.base_scanner import Vulnerability
 
     vuln = Vulnerability(
         title="Test Vulnerability",
@@ -161,7 +161,7 @@ def test_vulnerability_creation():
 
 def test_explicit_severity_survives_cvss_lookup():
     """A module's severity is the finding. The CVSS table must not replace it."""
-    from src.modules.base_scanner import Vulnerability
+    from sentinel_dast.modules.base_scanner import Vulnerability
 
     vuln = Vulnerability(
         title="Reflected input",
@@ -176,7 +176,7 @@ def test_explicit_severity_survives_cvss_lookup():
 
 def test_base_scanner_methods(mock_config, mock_http_client):
     """Test base scanner methods."""
-    from src.modules.base_scanner import BaseScanner
+    from sentinel_dast.modules.base_scanner import BaseScanner
 
     class TestScanner(BaseScanner):
         async def scan(self, url, progress_callback=None):
@@ -197,8 +197,8 @@ def test_base_scanner_methods(mock_config, mock_http_client):
 
 def test_reporting_system():
     """Test the reporting system."""
-    from src.reporting.formatters import HTMLFormatter, JSONFormatter, TXTFormatter
-    from src.reporting.templates import ReportTemplateManager
+    from sentinel_dast.reporting.formatters import HTMLFormatter, JSONFormatter, TXTFormatter
+    from sentinel_dast.reporting.templates import ReportTemplateManager
 
     # Test data
     test_scan_data = {

@@ -1,6 +1,6 @@
 """Incident tracker persistence and red-to-blue handoff."""
 
-from src.blueteam.incident_tracker import IncidentTracker
+from sentinel_dast.blueteam.incident_tracker import IncidentTracker
 
 
 def test_incidents_survive_a_new_tracker(tmp_path):

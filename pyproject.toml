@@ -1,15 +1,19 @@
 [tool.poetry]
-name = "sentinel"
-version = "6.0.0"
-description = "Authorized web assessment runner. Scope-locked HTTP checks with evidence."
+name = "sentinel-dast"
+version = "6.1.0"
+description = "Scope-locked web security scanner (DAST) for authorized testing: evidence-backed findings, SARIF output, GitHub Action."
 authors = ["Halil Berkay Şahin <halilberkaysahin@gmail.com>"]
 license = "MIT"
 readme = "README.md"
 homepage = "https://github.com/halilberkayy/SENTINEL"
 repository = "https://github.com/halilberkayy/SENTINEL"
-keywords = ["security", "vulnerability-scanner", "penetration-testing", "web-security"]
+documentation = "https://github.com/halilberkayy/SENTINEL#readme"
+keywords = ["security", "dast", "vulnerability-scanner", "web-security", "bug-bounty", "sarif", "github-action"]
 classifiers = [
-    "Development Status :: 5 - Production/Stable",
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Information Technology",
+    "Operating System :: OS Independent",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3.10",
@@ -17,7 +21,11 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Topic :: Security",
 ]
-packages = [{include = "src"}]
+packages = [{include = "sentinel_dast", from = "src"}]
+
+[tool.poetry.urls]
+"Bug Tracker" = "https://github.com/halilberkayy/SENTINEL/issues"
+"Changelog" = "https://github.com/halilberkayy/SENTINEL/blob/main/CHANGELOG.md"
 
 [tool.poetry.dependencies]
 python = "^3.10"
@@ -119,11 +127,12 @@ mkdocs-material = "^9.5.0"
 pre-commit = "^3.6.0"
 
 [tool.poetry.scripts]
-scanner = "src.cli:main"
-scanner-api = "src.api:start_server"
-sentinel-campaign = "src.cli.redteam:campaign"
-sentinel-redteam = "src.cli.redteam:redteam_scan"
-sentinel-payload = "src.cli.redteam:payload"
+sentinel = "sentinel_dast.cli:main"
+scanner = "sentinel_dast.cli:main"
+scanner-api = "sentinel_dast.api:start_server"
+sentinel-campaign = "sentinel_dast.cli.redteam:campaign"
+sentinel-redteam = "sentinel_dast.cli.redteam:redteam_scan"
+sentinel-payload = "sentinel_dast.cli.redteam:payload"
 
 [tool.black]
 line-length = 120
@@ -183,15 +192,15 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 # Router modules register sub-routers after the base router is defined.
-"src/api/v1/__init__.py" = ["E402"]
-"src/api/app.py" = ["E402"]
+"src/sentinel_dast/api/v1/__init__.py" = ["E402"]
+"src/sentinel_dast/api/app.py" = ["E402"]
 # Entrypoints manipulate sys.path / configure logging before importing the package.
-"src/core/http_client.py" = ["E402"]
-"src/payloads/wordlists.py" = ["E402"]
+"src/sentinel_dast/core/http_client.py" = ["E402"]
+"src/sentinel_dast/payloads/wordlists.py" = ["E402"]
 "scanner.py" = ["E402"]
 "web_app.py" = ["E402"]
 # Scanner modules embed temp-path strings as payload data, not as files they create.
-"src/modules/webshell_scanner.py" = ["S108"]
+"src/sentinel_dast/modules/webshell_scanner.py" = ["S108"]
 # Tests use hardcoded fixtures/credentials and set up imports dynamically.
 "tests/**" = ["S", "E402"]
 
@@ -221,6 +230,7 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 minversion = "7.0"
 testpaths = ["tests"]
+pythonpath = ["src"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
@@ -229,7 +239,7 @@ addopts = [
     "-q",
     "--strict-markers",
     "--strict-config",
-    "--cov=src",
+    "--cov=sentinel_dast",
     "--cov-report=term-missing",
     "--cov-report=html",
     "--cov-report=xml",
@@ -243,7 +253,7 @@ markers = [
 ]
 
 [tool.coverage.run]
-source = ["src"]
+source = ["src/sentinel_dast"]
 omit = [
     "*/tests/*",
     "*/__pycache__/*",

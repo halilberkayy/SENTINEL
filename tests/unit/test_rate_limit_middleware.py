@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from src.api.middleware.rate_limit import (
+from sentinel_dast.api.middleware.rate_limit import (
     AUTH_ENDPOINTS,
     AuthBruteForceTracker,
     RateLimitMiddleware,

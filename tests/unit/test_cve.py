@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.core.cve import cve_alerts_from_results, extract_dependencies
+from sentinel_dast.core.cve import cve_alerts_from_results, extract_dependencies
 
 
 def test_extract_dependencies_dedups_and_ignores_non_deps():
@@ -23,7 +23,7 @@ def test_extract_dependencies_dedups_and_ignores_non_deps():
 
 @pytest.mark.asyncio
 async def test_cve_alerts_from_results(monkeypatch):
-    import src.core.cve as cve
+    import sentinel_dast.core.cve as cve
 
     results = [
         {

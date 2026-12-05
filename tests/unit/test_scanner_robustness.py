@@ -7,10 +7,10 @@ behind Vercel/Cloudflare bot protection).
 
 import pytest
 
-from src.core.config import Config
-from src.core.http_client import detect_block_reason, response_reliability
-from src.modules.base_scanner import BaseScanner
-from src.modules.headers_scanner import HeadersScanner
+from sentinel_dast.core.config import Config
+from sentinel_dast.core.http_client import detect_block_reason, response_reliability
+from sentinel_dast.modules.base_scanner import BaseScanner
+from sentinel_dast.modules.headers_scanner import HeadersScanner
 
 
 class FakeResp:
@@ -113,7 +113,7 @@ async def test_headers_scanner_marks_cross_host_findings_tentative():
 
 
 def test_js_secret_validation_rejects_placeholders_and_low_entropy():
-    from src.modules.js_secrets_scanner import _looks_like_secret
+    from sentinel_dast.modules.js_secrets_scanner import _looks_like_secret
 
     # A real, high-entropy 32-char token for a broad pattern is accepted.
     assert _looks_like_secret("Zx9Qw3Vb7Kp2Lm8Nr4Ts6Yc1Hd5Gf0Jk", broad=True)
@@ -128,7 +128,7 @@ def test_js_secret_validation_rejects_placeholders_and_low_entropy():
 
 
 def test_directory_baseline_suppresses_catch_all():
-    from src.modules.directory_scanner import DirectoryScanner
+    from sentinel_dast.modules.directory_scanner import DirectoryScanner
 
     baseline = {"status": 200, "type": "text/html", "size": 5000}
     same = {"status": 200, "type": "text/html", "size": 5010, "path": "/config"}
@@ -143,7 +143,7 @@ def test_directory_baseline_suppresses_catch_all():
 
 
 def test_open_redirect_confidence_levels():
-    from src.modules.open_redirect_scanner import OpenRedirectScanner
+    from sentinel_dast.modules.open_redirect_scanner import OpenRedirectScanner
 
     scanner = OpenRedirectScanner(Config(), None)
     # 302 to the attacker destination -> confirmed (firm).
@@ -163,7 +163,7 @@ def test_open_redirect_confidence_levels():
 
 @pytest.mark.asyncio
 async def test_misconfig_skips_version_leak_on_challenge():
-    from src.modules.security_misconfig_scanner import SecurityMisconfigScanner
+    from sentinel_dast.modules.security_misconfig_scanner import SecurityMisconfigScanner
 
     resp = FakeResp(403, {"x-vercel-mitigated": "challenge", "Server": "Vercel"}, "https://x/")
     scanner = SecurityMisconfigScanner(Config(), FakeClient(resp))
@@ -174,7 +174,7 @@ async def test_misconfig_skips_version_leak_on_challenge():
 
 @pytest.mark.asyncio
 async def test_misconfig_flags_version_leak_on_real_page():
-    from src.modules.security_misconfig_scanner import SecurityMisconfigScanner
+    from sentinel_dast.modules.security_misconfig_scanner import SecurityMisconfigScanner
 
     resp = FakeResp(200, {"Server": "nginx/1.18.0"}, "https://x/")
     scanner = SecurityMisconfigScanner(Config(), FakeClient(resp))

@@ -3,19 +3,15 @@ Unit tests for new scanner modules.
 Tests for Dependency, WAF, Logging, WebSocket, and RateLimit scanners.
 """
 
-import sys
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).parent.parent.parent))
-
-from src.modules.dependency_scanner import DependencyScanner
-from src.modules.logging_scanner import LoggingScanner
-from src.modules.rate_limit_scanner import RateLimitScanner
-from src.modules.waf_detector import WAFDetector
-from src.modules.websocket_scanner import WebSocketScanner
+from sentinel_dast.modules.dependency_scanner import DependencyScanner
+from sentinel_dast.modules.logging_scanner import LoggingScanner
+from sentinel_dast.modules.rate_limit_scanner import RateLimitScanner
+from sentinel_dast.modules.waf_detector import WAFDetector
+from sentinel_dast.modules.websocket_scanner import WebSocketScanner
 
 
 class MockResponse:
@@ -307,8 +303,8 @@ class TestModuleIntegration:
 
     def test_modules_in_engine(self):
         """Test that modules are registered in scanner engine."""
-        from src.core.config import Config
-        from src.core.scanner_engine import ScannerEngine
+        from sentinel_dast.core.config import Config
+        from sentinel_dast.core.scanner_engine import ScannerEngine
 
         config = Config()
         engine = ScannerEngine(config)

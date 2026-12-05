@@ -3,9 +3,9 @@ engine's chaining loop that turns discoveries into follow-on scans."""
 
 import pytest
 
-from src.core.config import Config
-from src.core.orchestration import extract_signals, plan_followups
-from src.core.scanner_engine import ScannerEngine, ScanResult
+from sentinel_dast.core.config import Config
+from sentinel_dast.core.orchestration import extract_signals, plan_followups
+from sentinel_dast.core.scanner_engine import ScannerEngine, ScanResult
 
 
 def test_extract_signals_from_results():

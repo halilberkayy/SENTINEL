@@ -3,18 +3,21 @@ Unit tests for advanced scanner modules.
 Tests for gRPC, Mobile API, Recursive Scanner, and Distributed Scanner.
 """
 
-import sys
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).parent.parent.parent))
-
-from src.core.distributed_scanner import DistributedScanner, JobQueue, JobStatus, ScanJob, WorkerManager, WorkerStatus
-from src.modules.grpc_scanner import GRPCScanner
-from src.modules.mobile_api_scanner import MobileAPIScanner
-from src.modules.recursive_scanner import RecursiveScanner
+from sentinel_dast.core.distributed_scanner import (
+    DistributedScanner,
+    JobQueue,
+    JobStatus,
+    ScanJob,
+    WorkerManager,
+    WorkerStatus,
+)
+from sentinel_dast.modules.grpc_scanner import GRPCScanner
+from sentinel_dast.modules.mobile_api_scanner import MobileAPIScanner
+from sentinel_dast.modules.recursive_scanner import RecursiveScanner
 
 
 class MockResponse:
@@ -309,8 +312,8 @@ class TestAdvancedModulesIntegration:
 
     def test_modules_in_engine(self):
         """Test that modules are registered in scanner engine."""
-        from src.core.config import Config
-        from src.core.scanner_engine import ScannerEngine
+        from sentinel_dast.core.config import Config
+        from sentinel_dast.core.scanner_engine import ScannerEngine
 
         config = Config()
         engine = ScannerEngine(config)

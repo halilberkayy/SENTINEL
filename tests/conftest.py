@@ -9,8 +9,8 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from src.api.app import app
-from src.core.database import Base
+from sentinel_dast.api.app import app
+from sentinel_dast.core.database import Base
 
 # Test database URL (SQLite in memory)
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"

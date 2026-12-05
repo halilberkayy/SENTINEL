@@ -13,10 +13,10 @@ from alembic import context
 import sys
 from pathlib import Path
 
-# Add src to path
-sys.path.insert(0, str(Path(__file__).parent.parent))
+# Make the sentinel_dast package (src layout) importable
+sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-from src.core.database.models import Base
+from sentinel_dast.core.database.models import Base
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

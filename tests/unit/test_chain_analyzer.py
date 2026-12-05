@@ -12,13 +12,13 @@ import os
 import unittest
 
 # We need to make sure we can import from src without triggering the whole app initialization if possible
-# But src/__init__.py imports ScannerEngine which imports HTTPClient -> aiohttp.
+# But src/sentinel_dast/__init__.py imports ScannerEngine which imports HTTPClient -> aiohttp.
 # By mocking aiohttp above, the import should proceed.
 
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../")))
 
-from src.core.chain_analyzer import ChainAnalyzer
+from sentinel_dast.core.chain_analyzer import ChainAnalyzer
 
 
 class TestChainAnalyzer(unittest.TestCase):

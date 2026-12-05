@@ -11,7 +11,7 @@ class TestCORSConfiguration:
 
     def test_cors_wildcard_no_credentials_in_source(self):
         """Verify app.py source code prevents wildcard+credentials combo."""
-        app_path = os.path.join(os.path.dirname(__file__), "..", "..", "src", "api", "app.py")
+        app_path = os.path.join(os.path.dirname(__file__), "..", "..", "src", "sentinel_dast", "api", "app.py")
         with open(app_path) as f:
             content = f.read()
 
@@ -26,7 +26,7 @@ class TestCORSConfiguration:
 
     def test_cors_env_variable_documented(self):
         """Verify CORS_ALLOWED_ORIGINS env var is used."""
-        app_path = os.path.join(os.path.dirname(__file__), "..", "..", "src", "api", "app.py")
+        app_path = os.path.join(os.path.dirname(__file__), "..", "..", "src", "sentinel_dast", "api", "app.py")
         with open(app_path) as f:
             content = f.read()
 
@@ -34,7 +34,7 @@ class TestCORSConfiguration:
 
     def test_cors_methods_restricted(self):
         """Verify HTTP methods are explicitly listed, not wildcard."""
-        app_path = os.path.join(os.path.dirname(__file__), "..", "..", "src", "api", "app.py")
+        app_path = os.path.join(os.path.dirname(__file__), "..", "..", "src", "sentinel_dast", "api", "app.py")
         with open(app_path) as f:
             content = f.read()
 
@@ -44,7 +44,7 @@ class TestCORSConfiguration:
 
     def test_cors_headers_restricted(self):
         """Verify allowed headers are explicitly listed."""
-        app_path = os.path.join(os.path.dirname(__file__), "..", "..", "src", "api", "app.py")
+        app_path = os.path.join(os.path.dirname(__file__), "..", "..", "src", "sentinel_dast", "api", "app.py")
         with open(app_path) as f:
             content = f.read()
 

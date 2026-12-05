@@ -3,15 +3,15 @@ import sys
 import unittest
 from pathlib import Path
 
-# Add src to pythonpath correctly
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+# Make the sentinel_dast package (src layout) importable
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "src"))
 
-from src.core.config import Config
-from src.core.scanner_engine import ScannerEngine
+from sentinel_dast.core.config import Config
+from sentinel_dast.core.scanner_engine import ScannerEngine
 
 # Import all modules explicitly to verify they load
-from src.modules.recon_scanner import ReconScanner
-from src.reporting.poc_generator import PoCGenerator
+from sentinel_dast.modules.recon_scanner import ReconScanner
+from sentinel_dast.reporting.poc_generator import PoCGenerator
 
 
 class TestSystemIntegration(unittest.TestCase):

@@ -6,8 +6,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from src.core.config import NetworkConfig
-from src.core.http_client import HTTPClient, RateLimiter, host_in_scope
+from sentinel_dast.core.config import NetworkConfig
+from sentinel_dast.core.http_client import HTTPClient, RateLimiter, host_in_scope
 
 
 @pytest.fixture

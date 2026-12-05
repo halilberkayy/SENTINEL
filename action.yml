@@ -1,6 +1,6 @@
 name: "SENTINEL - Security Scanner"
 description: "Run DAST security scans in CI/CD pipelines with SARIF output for GitHub Security integration"
-author: "SENTINEL Security Team"
+author: "Halil Berkay Şahin"
 
 branding:
   icon: "shield"
@@ -12,9 +12,9 @@ inputs:
     required: true
 
   modules:
-    description: 'Comma-separated list of modules to run (e.g., xss,sqli,ssrf). Use "all" for all modules'
+    description: 'Comma-separated module ids (e.g. headers_scanner,cors_scanner). Empty runs the "bounty" profile: no injection.'
     required: false
-    default: "all"
+    default: ""
 
   severity_threshold:
     description: "Fail the scan if vulnerabilities at or above this severity are found (critical, high, medium, low, info)"
@@ -37,11 +37,11 @@ inputs:
     default: "600"
 
   auth_type:
-    description: "Authentication type (basic, form, jwt, cookie, api_key)"
+    description: "Not supported yet. Setting it fails the step instead of scanning unauthenticated without telling you."
     required: false
 
   auth_credentials:
-    description: "JSON string with authentication credentials"
+    description: "Not supported yet (see auth_type)."
     required: false
 
   rate_limit:
@@ -112,9 +112,17 @@ runs:
 
     - name: Validate inputs
       shell: bash
+      # Inputs arrive as environment variables, never as ${{ }} inside the script:
+      # interpolated text would run as shell code before any check below.
+      env:
+        TARGET_URL: ${{ inputs.target_url }}
+        TIMEOUT: ${{ inputs.timeout }}
+        RATE_LIMIT: ${{ inputs.rate_limit }}
+        THRESHOLD: ${{ inputs.severity_threshold }}
+        FORMAT: ${{ inputs.output_format }}
+        MODULES: ${{ inputs.modules }}
       run: |
         # Validate target URL format (prevent command injection)
-        TARGET_URL="${{ inputs.target_url }}"
         if [[ ! "$TARGET_URL" =~ ^https?:// ]]; then
           echo "::error::Invalid target URL. Must start with http:// or https://"
           exit 1
@@ -127,36 +135,31 @@ runs:
         fi
 
         # Validate timeout is numeric and within range
-        TIMEOUT="${{ inputs.timeout }}"
         if ! [[ "$TIMEOUT" =~ ^[0-9]+$ ]] || [ "$TIMEOUT" -gt 3600 ] || [ "$TIMEOUT" -lt 30 ]; then
           echo "::error::Timeout must be a number between 30 and 3600"
           exit 1
         fi
 
         # Validate rate limit is numeric and within range
-        RATE_LIMIT="${{ inputs.rate_limit }}"
         if ! [[ "$RATE_LIMIT" =~ ^[0-9]+$ ]] || [ "$RATE_LIMIT" -gt 100 ] || [ "$RATE_LIMIT" -lt 1 ]; then
           echo "::error::Rate limit must be a number between 1 and 100"
           exit 1
         fi
 
         # Validate severity threshold
-        THRESHOLD="${{ inputs.severity_threshold }}"
         if [[ ! "$THRESHOLD" =~ ^(critical|high|medium|low|info)$ ]]; then
           echo "::error::Invalid severity threshold. Must be: critical, high, medium, low, or info"
           exit 1
         fi
 
         # Validate output format
-        FORMAT="${{ inputs.output_format }}"
         if [[ ! "$FORMAT" =~ ^(sarif|json|html|txt)$ ]]; then
           echo "::error::Invalid output format. Must be: sarif, json, html, or txt"
           exit 1
         fi
 
         # Validate modules (alphanumeric, commas, underscores only)
-        MODULES="${{ inputs.modules }}"
-        if [[ ! "$MODULES" =~ ^[a-zA-Z0-9_,]+$ ]]; then
+        if [ -n "$MODULES" ] && [[ ! "$MODULES" =~ ^[a-zA-Z0-9_,]+$ ]]; then
           echo "::error::Invalid modules format. Use comma-separated alphanumeric names"
           exit 1
         fi
@@ -165,12 +168,7 @@ runs:
       shell: bash
       run: |
         pip install --quiet --upgrade pip
-        if [ -f requirements.txt ]; then
-          pip install --quiet --no-cache-dir -r requirements.txt
-        else
-          echo "::error::requirements.txt not found"
-          exit 1
-        fi
+        pip install --quiet --no-cache-dir -r "${GITHUB_ACTION_PATH}/requirements.txt"
 
     - name: Run vulnerability scan
       id: scan
@@ -188,40 +186,42 @@ runs:
         SCAN_AUTH_CREDENTIALS: ${{ inputs.auth_credentials }}
         SCAN_RATE_LIMIT: ${{ inputs.rate_limit }}
       run: |
-        # Build command arguments using environment variables (not direct interpolation)
-        ARGS="--url ${SCAN_TARGET_URL}"
-        ARGS="${ARGS} --modules ${SCAN_MODULES}"
-        ARGS="${ARGS} --output ${SCAN_OUTPUT_FORMAT}"
-        ARGS="${ARGS} --output-file ${SCAN_OUTPUT_FILE}"
-        ARGS="${ARGS} --timeout ${SCAN_TIMEOUT}"
-        ARGS="${ARGS} --rate-limit ${SCAN_RATE_LIMIT}"
+        if [ -n "${SCAN_AUTH_TYPE}" ] || [ -n "${SCAN_AUTH_CREDENTIALS}" ]; then
+          echo "::error::auth_type/auth_credentials are not supported yet; refusing to scan unauthenticated silently"
+          exit 1
+        fi
 
-        if [ -n "${SCAN_AUTH_TYPE}" ]; then
-          ARGS="${ARGS} --auth-type ${SCAN_AUTH_TYPE}"
+        # Arguments as an array: inputs never pass through word splitting or eval.
+        ARGS=(--url "${SCAN_TARGET_URL}" --no-interactive
+              --output "${SCAN_OUTPUT_FORMAT}" --output-file "${SCAN_OUTPUT_FILE}"
+              --json-summary scan_summary.json --rate-limit "${SCAN_RATE_LIMIT}")
+        if [ -n "${SCAN_MODULES}" ]; then
+          ARGS+=(--modules "${SCAN_MODULES}")
+        else
+          ARGS+=(--profile bounty)
         fi
 
         echo "Starting security scan on ${SCAN_TARGET_URL}"
-        echo "Modules: ${SCAN_MODULES}"
+        echo "Modules: ${SCAN_MODULES:-bounty profile}"
         echo "Severity Threshold: ${SCAN_SEVERITY_THRESHOLD}"
 
-        # Run scanner with timeout
-        timeout "${SCAN_TIMEOUT}" python3 scanner.py ${ARGS} --json-summary > scan_summary.json 2>&1 || true
+        set +e
+        timeout "${SCAN_TIMEOUT}" python3 "${GITHUB_ACTION_PATH}/scanner.py" "${ARGS[@]}"
+        STATUS=$?
+        set -e
 
-        # Parse results safely
-        if [ -f scan_summary.json ] && python3 -c "import json; json.load(open('scan_summary.json'))" 2>/dev/null; then
-          CRITICAL=$(python3 -c "import json; d=json.load(open('scan_summary.json')); print(d.get('severity_counts',{}).get('critical',0))")
-          HIGH=$(python3 -c "import json; d=json.load(open('scan_summary.json')); print(d.get('severity_counts',{}).get('high',0))")
-          MEDIUM=$(python3 -c "import json; d=json.load(open('scan_summary.json')); print(d.get('severity_counts',{}).get('medium',0))")
-          LOW=$(python3 -c "import json; d=json.load(open('scan_summary.json')); print(d.get('severity_counts',{}).get('low',0))")
-          TOTAL=$(python3 -c "import json; d=json.load(open('scan_summary.json')); print(d.get('total_vulnerabilities',0))")
-        else
-          echo "::warning::Could not parse scan results"
-          CRITICAL=0
-          HIGH=0
-          MEDIUM=0
-          LOW=0
-          TOTAL=0
+        # A scan that did not finish must never look like a clean scan.
+        if [ "${STATUS}" -ne 0 ] || ! python3 -c "import json; json.load(open('scan_summary.json'))" 2>/dev/null; then
+          echo "::error::Scan did not complete (exit ${STATUS}); no results to gate on"
+          exit 1
         fi
+
+        read -r CRITICAL HIGH MEDIUM LOW TOTAL < <(python3 -c "
+        import json
+        d = json.load(open('scan_summary.json'))
+        c = d.get('severity_counts', {})
+        print(c.get('critical', 0), c.get('high', 0), c.get('medium', 0), c.get('low', 0), d.get('total_vulnerabilities', 0))
+        ")
 
         echo "critical_count=${CRITICAL}" >> $GITHUB_OUTPUT
         echo "high_count=${HIGH}" >> $GITHUB_OUTPUT
@@ -274,6 +274,7 @@ runs:
         category: sentinel-vulnerability-scanner
 
     - name: Upload scan artifacts
+      if: always()
       uses: actions/upload-artifact@5d5d22a31266ced268874388b861e4b58bb5c2f3  # v4.3.1
       with:
         name: sentinel-scan-results

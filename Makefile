@@ -73,7 +73,7 @@ test-integration: ## Run integration tests
 
 test-coverage: ## Run tests with coverage report
 	@echo "$(BLUE)Running tests with coverage...$(NC)"
-	poetry run pytest tests/ --cov=src --cov-report=html --cov-report=term
+	poetry run pytest tests/ --cov=sentinel_dast --cov-report=html --cov-report=term
 	@echo "$(GREEN)✓ Coverage report generated: htmlcov/index.html$(NC)"
 
 test-watch: ## Run tests in watch mode
@@ -129,7 +129,7 @@ docker-clean: ## Clean Docker containers and volumes
 # Database
 db-init: ## Initialize database
 	@echo "$(BLUE)Initializing database...$(NC)"
-	poetry run python -c "import asyncio; from src.core.database import init_database; asyncio.run(init_database('postgresql://scanner:scanner@localhost:5432/scanner'))"
+	poetry run python -c "import asyncio; from sentinel_dast.core.database import init_database; asyncio.run(init_database('postgresql://scanner:scanner@localhost:5432/scanner'))"
 	@echo "$(GREEN)✓ Database initialized$(NC)"
 
 db-migrate: ## Run database migrations
