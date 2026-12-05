@@ -7,10 +7,10 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from src.core.config import Config
-from src.core.http_client import HTTPClient, RateLimiter
-from src.core.scan_repository import InMemoryScanStore
-from src.modules.base_scanner import BaseScanner, Vulnerability
+from sentinel_dast.core.config import Config
+from sentinel_dast.core.http_client import HTTPClient, RateLimiter
+from sentinel_dast.core.scan_repository import InMemoryScanStore
+from sentinel_dast.modules.base_scanner import BaseScanner, Vulnerability
 
 
 class TestNetworkConfig:

@@ -172,7 +172,7 @@ services:
       context: ..
       dockerfile: Dockerfile
     container_name: scanner-celery
-    command: celery -A src.core.celery_app worker --loglevel=warning --concurrency=4
+    command: celery -A sentinel_dast.core.celery_app worker --loglevel=warning --concurrency=4
     environment:
       - DATABASE_URL=postgresql://${POSTGRES_USER:-scanner}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-scanner}
       - REDIS_URL=redis://:${REDIS_PASSWORD:-sentinel_redis_pass}@redis:6379/0

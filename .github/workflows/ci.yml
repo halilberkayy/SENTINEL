@@ -129,4 +129,4 @@ jobs:
         run: docker build -t sentinel:ci .
       - name: Smoke test (registry loads)
         run: |
-          docker run --rm sentinel:ci python -c "from src.core.scanner_engine import MODULE_REGISTRY; assert len(MODULE_REGISTRY) >= 40, len(MODULE_REGISTRY); print('OK:', len(MODULE_REGISTRY), 'modules')"
+          docker run --rm sentinel:ci python -c "from sentinel_dast.core.scanner_engine import MODULE_REGISTRY; assert len(MODULE_REGISTRY) >= 40, len(MODULE_REGISTRY); print('OK:', len(MODULE_REGISTRY), 'modules')"

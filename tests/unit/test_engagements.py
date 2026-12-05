@@ -2,8 +2,8 @@
 
 import pytest
 
-from src.core.discovery import NMAP_DISCOVERY_ARGS, discover_services, services_from_nmap_xml, target_host
-from src.core.engagements import EngagementStore, evidence_line, host_in_domains, normalize_domain
+from sentinel_dast.core.discovery import NMAP_DISCOVERY_ARGS, discover_services, services_from_nmap_xml, target_host
+from sentinel_dast.core.engagements import EngagementStore, evidence_line, host_in_domains, normalize_domain
 
 SAMPLE_XML = """<?xml version="1.0"?>
 <!DOCTYPE nmaprun>
@@ -92,7 +92,7 @@ async def test_missing_nmap_is_a_skip(monkeypatch):
         def check_tool_available(self, name):
             return None
 
-    monkeypatch.setattr("src.utils.command_runner.ExternalCommandRunner", Runner)
+    monkeypatch.setattr("sentinel_dast.utils.command_runner.ExternalCommandRunner", Runner)
     result = await discover_services("example.com")
     assert result["status"] == "skipped"
     assert result["services"] == []
@@ -103,7 +103,7 @@ def test_api_rejects_out_of_scope_before_scanning(tmp_path, monkeypatch):
     monkeypatch.setenv("SENTINEL_REPORT_DIR", str(tmp_path / "reports"))
     from fastapi.testclient import TestClient
 
-    from src.web.app import app
+    from sentinel_dast.web.app import app
 
     client = TestClient(app)
     created = client.post(

@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
-from src.core.cache.redis_cache import CacheManager
+from sentinel_dast.core.cache.redis_cache import CacheManager
 
 
 @pytest.fixture
@@ -28,14 +28,14 @@ class TestCacheManager:
         """Test successful cache connection."""
         mock_conn = AsyncMock()
         mock_conn.ping = AsyncMock(return_value=True)
-        with patch("src.core.cache.redis_cache.aioredis.from_url", return_value=mock_conn):
+        with patch("sentinel_dast.core.cache.redis_cache.aioredis.from_url", return_value=mock_conn):
             await cache_manager.connect()
             assert cache_manager.redis is mock_conn
 
     @pytest.mark.asyncio
     async def test_cache_connect_failure_fallback(self, cache_manager):
         """Test cache connection failure triggers fallback mode."""
-        with patch("src.core.cache.redis_cache.aioredis.from_url") as mock_redis:
+        with patch("sentinel_dast.core.cache.redis_cache.aioredis.from_url") as mock_redis:
             mock_redis.side_effect = Exception("Connection failed")
             await cache_manager.connect()
             assert cache_manager.redis is None  # Fallback mode

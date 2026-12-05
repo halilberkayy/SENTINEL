@@ -11,7 +11,7 @@ import unittest
 # Add project root to path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../")))
 
-from src.reporting.poc_generator import PoCGenerator
+from sentinel_dast.reporting.poc_generator import PoCGenerator
 
 
 class TestPoCGenerator(unittest.TestCase):

@@ -7,9 +7,9 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
 
-from src.api.dependencies import require_permission
-from src.core.database import UserModel
-from src.core.security.auth import Permission
+from sentinel_dast.api.dependencies import require_permission
+from sentinel_dast.core.database import UserModel
+from sentinel_dast.core.security.auth import Permission
 
 
 def _req(role):
@@ -48,7 +48,7 @@ async def test_require_permission_rejects_missing_or_unknown_role():
 
 @pytest.mark.asyncio
 async def test_ensure_admin_creates_once_and_is_idempotent(db_session, monkeypatch):
-    import src.core.security.bootstrap as boot
+    import sentinel_dast.core.security.bootstrap as boot
 
     @asynccontextmanager
     async def fake_session():
@@ -72,7 +72,7 @@ async def test_ensure_admin_creates_once_and_is_idempotent(db_session, monkeypat
 
 @pytest.mark.asyncio
 async def test_ensure_admin_noop_without_env(monkeypatch):
-    import src.core.security.bootstrap as boot
+    import sentinel_dast.core.security.bootstrap as boot
 
     monkeypatch.delenv("SENTINEL_ADMIN_USERNAME", raising=False)
     monkeypatch.delenv("SENTINEL_ADMIN_PASSWORD", raising=False)
@@ -82,7 +82,7 @@ async def test_ensure_admin_noop_without_env(monkeypatch):
 def test_oob_callback_is_public_but_siblings_are_protected():
     from unittest.mock import MagicMock
 
-    from src.api.middleware.auth import AuthMiddleware
+    from sentinel_dast.api.middleware.auth import AuthMiddleware
 
     mw = AuthMiddleware(app=MagicMock())
     # The callback sink is public: external targets hit it without credentials.

@@ -4,7 +4,7 @@ Unit tests for authentication system.
 
 from datetime import datetime
 
-from src.core.security import AuthenticationManager, Permission, Role, User
+from sentinel_dast.core.security import AuthenticationManager, Permission, Role, User
 
 
 class TestAuthenticationManager:

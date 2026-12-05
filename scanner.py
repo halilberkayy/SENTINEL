@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-SENTINEL — Red Team & Blue Team Security Platform v6.0.0
-Thin wrapper that delegates to src.cli package.
+SENTINEL — Red Team & Blue Team Security Platform
+Thin wrapper that delegates to sentinel_dast.cli package.
 
 Developed by: Halil Berkay Sahin
 License: MIT
@@ -10,10 +10,10 @@ License: MIT
 import sys
 from pathlib import Path
 
-# Ensure src is importable
-sys.path.insert(0, str(Path(__file__).parent))
+# Make the sentinel_dast package (src layout) importable
+sys.path.insert(0, str(Path(__file__).parent / "src"))
 
-from src.cli.commands import main
+from sentinel_dast.cli.commands import main
 
 if __name__ == "__main__":
     main()

@@ -25,12 +25,12 @@ class TestJWTSecurity:
     """Test JWT implementation for common vulnerabilities."""
 
     def _get_auth_manager(self):
-        from src.core.security.auth import AuthenticationManager
+        from sentinel_dast.core.security.auth import AuthenticationManager
 
         return AuthenticationManager(secret_key="test-secret-key-minimum-32-chars!!")
 
     def _create_test_user(self):
-        from src.core.security.auth import Role, User
+        from sentinel_dast.core.security.auth import Role, User
 
         return User(
             id="test-user-id",
@@ -63,7 +63,7 @@ class TestJWTSecurity:
 
     def test_token_with_wrong_secret_rejected(self):
         """Verify tokens signed with different key are rejected."""
-        from src.core.security.auth import AuthenticationManager
+        from sentinel_dast.core.security.auth import AuthenticationManager
 
         auth1 = AuthenticationManager(secret_key="secret-key-one-minimum-32-chars!!")
         auth2 = AuthenticationManager(secret_key="secret-key-two-minimum-32-chars!!")
@@ -77,7 +77,7 @@ class TestJWTSecurity:
 
     def test_expired_token_rejected(self):
         """Verify expired tokens are properly rejected."""
-        from src.core.security.auth import AuthenticationManager
+        from sentinel_dast.core.security.auth import AuthenticationManager
 
         auth = AuthenticationManager(
             secret_key="test-secret-key-minimum-32-chars!!",
@@ -137,7 +137,7 @@ class TestAccessControl:
 
     def test_viewer_cannot_create_scans(self):
         """Verify viewer role lacks scan creation permission."""
-        from src.core.security.auth import AuthenticationManager, Permission, Role, User
+        from sentinel_dast.core.security.auth import AuthenticationManager, Permission, Role, User
 
         auth = AuthenticationManager(secret_key="test-secret-key-minimum-32-chars!!")
         viewer = User(
@@ -155,7 +155,7 @@ class TestAccessControl:
 
     def test_admin_has_all_permissions(self):
         """Verify admin role has full access."""
-        from src.core.security.auth import AuthenticationManager, Permission, Role, User
+        from sentinel_dast.core.security.auth import AuthenticationManager, Permission, Role, User
 
         auth = AuthenticationManager(secret_key="test-secret-key-minimum-32-chars!!")
         admin = User(
@@ -172,7 +172,7 @@ class TestAccessControl:
 
     def test_inactive_user_denied(self):
         """Verify inactive users are denied access."""
-        from src.core.security.auth import AuthenticationManager, Permission, Role, User
+        from sentinel_dast.core.security.auth import AuthenticationManager, Permission, Role, User
 
         auth = AuthenticationManager(secret_key="test-secret-key-minimum-32-chars!!")
         inactive_user = User(
@@ -197,7 +197,7 @@ class TestSecurityConfig:
         """Verify CORS does not allow wildcard origins with credentials."""
         # Read the actual app.py to verify the fix is in place
 
-        app_path = os.path.join(os.path.dirname(__file__), "..", "..", "src", "api", "app.py")
+        app_path = os.path.join(os.path.dirname(__file__), "..", "..", "src", "sentinel_dast", "api", "app.py")
         with open(app_path) as f:
             content = f.read()
 
@@ -208,7 +208,7 @@ class TestSecurityConfig:
 
     def test_security_headers_present(self):
         """Verify all required security headers are set."""
-        from src.core.security.auth import SecurityHeaders
+        from sentinel_dast.core.security.auth import SecurityHeaders
 
         headers = SecurityHeaders.get_security_headers()
 
@@ -227,14 +227,14 @@ class TestSecurityConfig:
 
     def test_x_frame_options_deny(self):
         """Verify X-Frame-Options is set to DENY."""
-        from src.core.security.auth import SecurityHeaders
+        from sentinel_dast.core.security.auth import SecurityHeaders
 
         headers = SecurityHeaders.get_security_headers()
         assert headers["X-Frame-Options"] == "DENY"
 
     def test_hsts_enabled(self):
         """Verify HSTS is enabled with adequate max-age."""
-        from src.core.security.auth import SecurityHeaders
+        from sentinel_dast.core.security.auth import SecurityHeaders
 
         headers = SecurityHeaders.get_security_headers()
         hsts = headers["Strict-Transport-Security"]
@@ -257,7 +257,7 @@ class TestRateLimiting:
     @pytest.mark.asyncio
     async def test_auth_rate_limit_stricter(self):
         """Verify auth endpoints have stricter rate limits than general endpoints."""
-        from src.api.middleware.rate_limit import RateLimitMiddleware
+        from sentinel_dast.api.middleware.rate_limit import RateLimitMiddleware
 
         middleware = RateLimitMiddleware(app=MagicMock())
         assert middleware.requests_per_minute > middleware.AUTH_RATE_LIMIT
@@ -265,7 +265,7 @@ class TestRateLimiting:
     @pytest.mark.asyncio
     async def test_brute_force_lockout(self):
         """Verify brute-force tracker locks out after threshold."""
-        from src.api.middleware.rate_limit import AuthBruteForceTracker
+        from sentinel_dast.api.middleware.rate_limit import AuthBruteForceTracker
 
         tracker = AuthBruteForceTracker()
         client_id = "test-attacker-ip"
@@ -281,7 +281,7 @@ class TestRateLimiting:
     @pytest.mark.asyncio
     async def test_successful_login_clears_failures(self):
         """Verify successful login clears failure history."""
-        from src.api.middleware.rate_limit import AuthBruteForceTracker
+        from sentinel_dast.api.middleware.rate_limit import AuthBruteForceTracker
 
         tracker = AuthBruteForceTracker()
         client_id = "test-user-ip"
@@ -301,7 +301,7 @@ class TestRateLimiting:
     @pytest.mark.asyncio
     async def test_auth_endpoints_detected(self):
         """Verify auth endpoints are correctly identified."""
-        from src.api.middleware.rate_limit import RateLimitMiddleware
+        from sentinel_dast.api.middleware.rate_limit import RateLimitMiddleware
 
         middleware = RateLimitMiddleware(app=MagicMock())
         assert middleware._is_auth_endpoint("/api/v1/auth/login")
@@ -318,7 +318,7 @@ class TestInjectionPrevention:
 
     def test_url_validation(self):
         """Verify URL validation rejects malicious input."""
-        from src.cli.commands import validate_url
+        from sentinel_dast.cli.commands import validate_url
 
         # Valid URLs
         assert validate_url("https://example.com")
@@ -331,14 +331,14 @@ class TestInjectionPrevention:
 
     def test_scan_result_evidence_type(self):
         """Verify ScanResult evidence field is correctly typed as dict."""
-        from src.core.scanner_engine import ScanResult
+        from sentinel_dast.core.scanner_engine import ScanResult
 
         result = ScanResult(module_name="test", status="ok", details="test")
         assert isinstance(result.evidence, dict), "evidence should default to dict, not list"
 
     def test_api_key_format_validation(self):
         """Verify API key validation checks format."""
-        from src.core.security.auth import APIKeyManager
+        from sentinel_dast.core.security.auth import APIKeyManager
 
         manager = APIKeyManager(secret_key="test-key")
         assert manager.verify_api_key("sk_" + "a" * 32)
@@ -355,7 +355,7 @@ class TestTypeSafety:
 
     def test_scan_result_defaults(self):
         """Verify all ScanResult field defaults are correctly typed."""
-        from src.core.scanner_engine import ScanResult
+        from sentinel_dast.core.scanner_engine import ScanResult
 
         result = ScanResult(module_name="test", status="ok", details="details")
 

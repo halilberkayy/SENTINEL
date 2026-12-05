@@ -214,10 +214,10 @@ verify_installation() {
     print_step "Verifying SENTINEL installation..."
     echo ""
     
-    python3 -c "
-from src.core.scanner_engine import ScannerEngine
-from src.core.config import Config
-from src.utils.command_runner import ExternalCommandRunner
+    PYTHONPATH=src python3 -c "
+from sentinel_dast.core.scanner_engine import ScannerEngine
+from sentinel_dast.core.config import Config
+from sentinel_dast.utils.command_runner import ExternalCommandRunner
 
 # Test imports
 print('  ✓ Scanner Engine loaded')
@@ -249,8 +249,8 @@ print_tools_status() {
     print_step "External Tools Status:"
     echo ""
     
-    python3 -c "
-from src.utils.command_runner import ExternalCommandRunner
+    PYTHONPATH=src python3 -c "
+from sentinel_dast.utils.command_runner import ExternalCommandRunner
 
 runner = ExternalCommandRunner()
 tools = runner.get_available_tools()

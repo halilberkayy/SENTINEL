@@ -11,7 +11,7 @@ import unittest
 # Add project root to path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../")))
 
-from src.reporting.smart_summary import SmartSummaryGenerator
+from sentinel_dast.reporting.smart_summary import SmartSummaryGenerator
 
 
 class TestSmartSummaryGenerator(unittest.TestCase):

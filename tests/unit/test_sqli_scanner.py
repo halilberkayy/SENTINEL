@@ -3,15 +3,11 @@ Unit tests for SQL Injection Scanner module.
 """
 
 import json
-import sys
-from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).parent.parent.parent))
-
-from src.modules.sqli_scanner import SQLIScanner
+from sentinel_dast.modules.sqli_scanner import SQLIScanner
 
 
 class MockResponse:
@@ -72,7 +68,7 @@ class TestSQLIScanner:
         config = MockConfig()
         http_client = MockHTTPClient()
         # Mock payload loading to avoid file I/O dependencies
-        with patch("src.modules.sqli_scanner.SQLIPayloads") as MockPayloads:
+        with patch("sentinel_dast.modules.sqli_scanner.SQLIPayloads") as MockPayloads:
             mock_payloads_instance = MockPayloads.return_value
             # Mock get_all_payloads to return a list of objects with a payload attribute
             mock_payload_obj = Mock()

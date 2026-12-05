@@ -9,8 +9,8 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from src.api.v1.campaigns import _check_campaign_membership, user_campaign_ids
-from src.core.database import Campaign, CampaignMember, MemberRole, OOBInteraction, PayloadRecord
+from sentinel_dast.api.v1.campaigns import _check_campaign_membership, user_campaign_ids
+from sentinel_dast.core.database import Campaign, CampaignMember, MemberRole, OOBInteraction, PayloadRecord
 
 
 async def _make_campaign(db, owner: str) -> Campaign:
@@ -47,7 +47,7 @@ async def test_check_membership_denies_outsider(db_session):
 
 @pytest.mark.asyncio
 async def test_oob_interactions_hidden_from_outsider(db_session):
-    from src.api.v1.oob import list_interactions
+    from sentinel_dast.api.v1.oob import list_interactions
 
     campaign = await _make_campaign(db_session, "userA")
     db_session.add(OOBInteraction(campaign_id=campaign.id, listener_id="L1", interaction_type="http"))
@@ -75,7 +75,7 @@ async def test_oob_interactions_hidden_from_outsider(db_session):
 
 @pytest.mark.asyncio
 async def test_payload_effectiveness_hidden_from_outsider(db_session):
-    from src.api.v1.payloads import get_effectiveness
+    from sentinel_dast.api.v1.payloads import get_effectiveness
 
     campaign = await _make_campaign(db_session, "userA")
     db_session.add(PayloadRecord(name="p", category="xss", original_payload="<script>", campaign_id=campaign.id))

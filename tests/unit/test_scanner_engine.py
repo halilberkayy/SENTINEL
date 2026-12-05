@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from src.core.scanner_engine import MODULE_REGISTRY, ScannerEngine, ScanResult, _load_module_class
+from sentinel_dast.core.scanner_engine import MODULE_REGISTRY, ScannerEngine, ScanResult, _load_module_class
 
 
 class TestScanResult:
@@ -66,7 +66,7 @@ class TestModuleRegistry:
         assert removed.isdisjoint(MODULE_REGISTRY)
 
     def test_templates_only_reference_registered_modules(self):
-        from src.core.scan_templates import SCAN_TEMPLATES
+        from sentinel_dast.core.scan_templates import SCAN_TEMPLATES
 
         for template in SCAN_TEMPLATES:
             missing = [module_id for module_id in template.modules if module_id not in MODULE_REGISTRY]
@@ -86,12 +86,12 @@ class TestModuleRegistry:
 
     def test_registry_entries_have_correct_format(self):
         for module_id, (module_path, class_name) in MODULE_REGISTRY.items():
-            assert module_path.startswith("src.modules."), f"Invalid path for {module_id}: {module_path}"
+            assert module_path.startswith("sentinel_dast.modules."), f"Invalid path for {module_id}: {module_path}"
             assert class_name[0].isupper(), f"Class name should be CamelCase: {class_name}"
 
     def test_load_module_class_unknown(self):
         """Verify unknown module raises ScannerException."""
-        from src.core.exceptions import ScannerException
+        from sentinel_dast.core.exceptions import ScannerException
 
         with pytest.raises(ScannerException):
             _load_module_class("nonexistent_module")
@@ -105,8 +105,8 @@ class TestScannerEngine:
         config.scanner.enable_waf_bypass = False
         config.scanner.concurrent_requests = 5
         config.network = MagicMock()
-        with patch("src.core.scanner_engine.HTTPClient"):
-            with patch("src.core.scanner_engine.ReportTemplateManager"):
+        with patch("sentinel_dast.core.scanner_engine.HTTPClient"):
+            with patch("sentinel_dast.core.scanner_engine.ReportTemplateManager"):
                 return ScannerEngine(config)
 
     def test_engine_init_no_eager_loading(self):
@@ -118,7 +118,7 @@ class TestScannerEngine:
         """Verify get_module loads module on first access."""
         engine = self._create_engine()
         # Mock the import to avoid actual module loading
-        with patch("src.core.scanner_engine._load_module_class") as mock_load:
+        with patch("sentinel_dast.core.scanner_engine._load_module_class") as mock_load:
             mock_class = MagicMock()
             mock_load.return_value = mock_class
 
@@ -129,7 +129,7 @@ class TestScannerEngine:
     def test_get_module_caches(self):
         """Verify second call returns cached instance."""
         engine = self._create_engine()
-        with patch("src.core.scanner_engine._load_module_class") as mock_load:
+        with patch("sentinel_dast.core.scanner_engine._load_module_class") as mock_load:
             mock_class = MagicMock()
             mock_load.return_value = mock_class
 

@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.core.alerting import ALERT_WEBHOOK_ENV, Alert, classify_alerts, dispatch_alerts
+from sentinel_dast.core.alerting import ALERT_WEBHOOK_ENV, Alert, classify_alerts, dispatch_alerts
 
 
 def _result(module, vulns):
@@ -41,7 +41,7 @@ async def test_dispatch_no_alerts_is_noop():
 
 @pytest.mark.asyncio
 async def test_dispatch_opens_incidents_without_webhook(monkeypatch):
-    import src.core.alerting as al
+    import sentinel_dast.core.alerting as al
 
     monkeypatch.delenv(ALERT_WEBHOOK_ENV, raising=False)
     monkeypatch.setattr(al, "_open_incidents", lambda alerts, scan_id: len(alerts))
