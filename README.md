@@ -59,6 +59,11 @@ sentinel -u https://example.com --profile bounty --no-interactive
 # List or run sequential playbooks
 sentinel-playbook list
 sentinel-playbook run corporate_perimeter_audit -u https://example.com
+
+# Run an offline multi-language repo audit (endpoints, SAST, secrets, CI/CD, supply chain)
+sentinel-audit .
+sentinel-audit . --format pdf --out repo_audit.pdf
+sentinel-audit . --format md --out repo_audit.md --fail-on high
 ```
 
 ### Entry points & security defaults

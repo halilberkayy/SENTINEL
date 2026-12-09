@@ -155,3 +155,35 @@ def test_blueteam_repo_audit_api_and_offline_exports(tmp_path: Path, monkeypatch
             assert exp.content.startswith(b"%PDF-")
         else:
             assert "NOT TESTED / OUT OF SCOPE" in exp.text.upper()
+
+
+def test_sentinel_audit_cli_offline_exports_and_ci_gate(tmp_path: Path) -> None:
+    from click.testing import CliRunner
+
+    from sentinel_dast.cli.audit_cli import main as audit_cli_main
+
+    repo = _build_synthetic_repo(tmp_path)
+    out_pdf = tmp_path / "out" / "audit.pdf"
+    out_md = tmp_path / "out" / "audit.md"
+    out_txt = tmp_path / "out" / "audit.txt"
+
+    runner = CliRunner()
+
+    res_table = runner.invoke(audit_cli_main, [str(repo)])
+    assert res_table.exit_code == 0
+    assert "SENTINEL Repo Security Audit" in res_table.output
+
+    res_pdf = runner.invoke(audit_cli_main, [str(repo), "--format", "pdf", "--out", str(out_pdf)])
+    assert res_pdf.exit_code == 0
+    assert out_pdf.exists() and out_pdf.read_bytes().startswith(b"%PDF-")
+
+    res_md = runner.invoke(audit_cli_main, [str(repo), "--format", "md", "--out", str(out_md)])
+    assert res_md.exit_code == 0
+    assert "## Top 3 Priority Fixes" in out_md.read_text(encoding="utf-8")
+
+    res_txt = runner.invoke(audit_cli_main, [str(repo), "--format", "txt", "--out", str(out_txt)])
+    assert res_txt.exit_code == 0
+    assert "NOT TESTED / OUT OF SCOPE" in out_txt.read_text(encoding="utf-8")
+
+    res_gate = runner.invoke(audit_cli_main, [str(repo), "--format", "json", "--fail-on", "critical"])
+    assert res_gate.exit_code == 1

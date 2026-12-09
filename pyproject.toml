@@ -135,6 +135,7 @@ sentinel-redteam = "sentinel_dast.cli.redteam:redteam_scan"
 sentinel-payload = "sentinel_dast.cli.redteam:payload"
 sentinel-license = "sentinel_dast.cli.license_cli:license_cli"
 sentinel-playbook = "sentinel_dast.cli.playbook_cli:playbook_cli"
+sentinel-audit = "sentinel_dast.cli.audit_cli:main"
 
 [tool.black]
 line-length = 120
