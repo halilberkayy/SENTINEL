@@ -379,3 +379,64 @@ async def match_kev(req: KEVMatchRequest):
 async def get_owasp_2025_standards():
     """Return OWASP Web Top 10:2025 and OWASP LLM/GenAI Top 10:2025 reference catalogs."""
     return OWASP_2025_STANDARDS
+
+
+# ── Multi-Language Repo Security Audit (Endpoints, SAST, Secrets, Supply Chain, CI/CD) ──
+
+
+class RepoAuditRequest(BaseModel):
+    path: str = Field(default=".", min_length=1, max_length=500)
+    max_items_per_group: int = Field(default=100, ge=10, le=500)
+
+
+@router.post("/repo-audit")
+async def run_repo_security_audit(req: RepoAuditRequest):
+    """Run read-only multi-language endpoint inventory, static pattern, secret, supply-chain, and CI/CD audit."""
+    from sentinel_dast.blueteam.repo_audit import audit_repository
+
+    try:
+        return audit_repository(req.path, max_items_per_group=req.max_items_per_group)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/repo-audit/export")
+async def export_repo_security_audit(req: RepoAuditRequest, format: str = "pdf"):
+    """Export a local repository security audit offline (no AI calls) as PDF, MD, or TXT."""
+    from fastapi.responses import PlainTextResponse, Response
+
+    from sentinel_dast.blueteam.repo_audit import audit_repository, repo_audit_to_scan_dict
+    from sentinel_dast.reporting.offline_report import (
+        render_markdown_report,
+        render_pdf_report,
+        render_plain_txt_report,
+    )
+
+    try:
+        audit = audit_repository(req.path, max_items_per_group=req.max_items_per_group)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    scan_dict = repo_audit_to_scan_dict(audit)
+    sid = scan_dict["scan_id"]
+    fmt = format.lower().strip()
+
+    if fmt == "pdf":
+        return Response(
+            content=render_pdf_report(scan_dict, scan_id=sid),
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{sid}.pdf"'},
+        )
+    if fmt in {"md", "markdown"}:
+        return PlainTextResponse(
+            content=render_markdown_report(scan_dict, scan_id=sid),
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{sid}.md"'},
+        )
+    if fmt in {"txt", "text"}:
+        return PlainTextResponse(
+            content=render_plain_txt_report(scan_dict, scan_id=sid),
+            media_type="text/plain; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{sid}.txt"'},
+        )
+    raise HTTPException(status_code=400, detail="Unsupported format. Use pdf, md, or txt.")

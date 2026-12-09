@@ -636,6 +636,7 @@
 
             <div class="subtabs" id="bt-subtabs">
                 <button class="subtab-btn active" data-subtab="bt-hardening" type="button">Hardening</button>
+                <button class="subtab-btn" data-subtab="bt-repo-audit" type="button">Repo Audit</button>
                 <button class="subtab-btn" data-subtab="bt-sast" type="button">SAST &amp; IaC</button>
                 <button class="subtab-btn" data-subtab="bt-logs" type="button">Log Analyzer</button>
                 <button class="subtab-btn" data-subtab="bt-ioc" type="button">IOC Lookup</button>
@@ -661,6 +662,29 @@
                             <div id="hardening-score" class="stats-row mb-12"></div>
                             <div id="hardening-checks"></div>
                         </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Subtab 1b: Multi-Language Repo Security Audit -->
+            <div id="bt-repo-audit" class="subtab-panel">
+                <div class="card">
+                    <div class="card-header">
+                        <h2>Repo Security Audit (Endpoints · SAST · CI/CD · Supply Chain)</h2>
+                        <span class="badge badge-success">Offline · Read-Only</span>
+                    </div>
+                    <div class="card-body">
+                        <p class="muted-desc">Single-pass multi-language audit: extracts public endpoints with auth-guard coverage (Next.js, Express, FastAPI, Django, Laravel, Spring), scans static patterns &amp; git-tracked secrets/.env, checks lockfiles &amp; npm install scripts, and audits GitHub Actions workflows.</p>
+                        <div class="row-inline mb-12">
+                            <div class="target-input-wrap" style="flex:1">
+                                <input type="text" id="repo-audit-path" value="." placeholder="/path/to/repository" autocomplete="off">
+                            </div>
+                            <button id="repo-audit-run-btn" class="btn-primary" type="button">Run Repo Audit</button>
+                            <button class="repo-audit-export-btn btn-ghost" type="button" data-format="pdf">PDF</button>
+                            <button class="repo-audit-export-btn btn-ghost" type="button" data-format="md">MD</button>
+                            <button class="repo-audit-export-btn btn-ghost" type="button" data-format="txt">TXT</button>
+                        </div>
+                        <div id="repo-audit-results" style="display:none"></div>
                     </div>
                 </div>
             </div>

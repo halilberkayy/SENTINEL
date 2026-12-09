@@ -18,6 +18,44 @@ from sentinel_dast._version import __version__
 
 _SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 
+DEFAULT_NOT_TESTED: list[str] = [
+    "Multi-role business logic, payment/refund/coupon abuse, and cross-tenant IDOR/BOLA require manual or authenticated integration testing.",
+    "Denial-of-service (DoS), load/stress testing, and destructive state-changing actions are out of scope by design.",
+    "Cloud IAM runtime policies, production SIEM/alerting delivery, and physical/social engineering controls are not evaluated automatically.",
+]
+
+
+def _resolve_not_tested(scan: dict[str, Any]) -> list[str]:
+    custom = scan.get("not_tested")
+    if isinstance(custom, list) and custom:
+        return [str(item) for item in custom if str(item).strip()]
+    return list(DEFAULT_NOT_TESTED)
+
+
+def _top_priority_actions(vulns: list[dict[str, Any]], limit: int = 3) -> list[dict[str, str]]:
+    """Return up to 3 highest-severity deduplicated priority remediation items."""
+    seen: set[str] = set()
+    top: list[dict[str, str]] = []
+    for v in vulns:
+        title = str(v.get("title", "Finding")).strip()
+        key = title.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        top.append(
+            {
+                "severity": str(v.get("severity", "info")).upper(),
+                "title": title,
+                "remediation": str(
+                    v.get("remediation")
+                    or "Review finding details and apply least-privilege / input validation controls."
+                ).strip(),
+            }
+        )
+        if len(top) >= limit:
+            break
+    return top
+
 
 def extract_scan_vulnerabilities(scan: dict[str, Any]) -> list[dict[str, Any]]:
     """Flatten and severity-sort vulnerabilities from a stored scan dictionary."""
@@ -108,6 +146,21 @@ def render_plain_txt_report(scan: dict[str, Any], scan_id: str | None = None) ->
                 lines.append(f"    Fix    : {rem}")
             lines.append("")
 
+    top_actions = _top_priority_actions(vulns)
+    if top_actions:
+        lines.append("TOP 3 PRIORITY FIXES")
+        lines.append(sep)
+        for idx, act in enumerate(top_actions, start=1):
+            lines.append(f"{idx}. [{act['severity']}] {act['title']}")
+            lines.append(f"   Action: {act['remediation']}")
+        lines.append("")
+
+    lines.append("NOT TESTED / OUT OF SCOPE")
+    lines.append(sep)
+    for item in _resolve_not_tested(scan):
+        lines.append(f"- {item}")
+    lines.append("")
+
     lines.append(bar)
     lines.append("Generated locally by SENTINEL Offline Report Engine (zero external AI calls).")
     return "\n".join(lines) + "\n"
@@ -157,6 +210,20 @@ def render_markdown_report(scan: dict[str, Any], scan_id: str | None = None) -> 
                 lines.append(f"- **Remediation:** {v['remediation']}")
             lines.append("")
 
+    top_actions = _top_priority_actions(vulns)
+    if top_actions:
+        lines.append("## Top 3 Priority Fixes")
+        lines.append("")
+        for idx, act in enumerate(top_actions, start=1):
+            lines.append(f"{idx}. **[{act['severity']}] {act['title']}** — {act['remediation']}")
+        lines.append("")
+
+    lines.append("## Not Tested / Out of Scope")
+    lines.append("")
+    for item in _resolve_not_tested(scan):
+        lines.append(f"- {item}")
+    lines.append("")
+
     return "\n".join(lines) + "\n"
 
 
@@ -194,6 +261,19 @@ def render_html_report(scan: dict[str, Any], scan_id: str | None = None) -> str:
         )
     rows = "".join(rows_list) or '<tr><td colspan="5">No findings recorded.</td></tr>'
 
+    top_actions = _top_priority_actions(vulns)
+    top_html = ""
+    if top_actions:
+        top_items = "".join(
+            f"<li><strong>[{html_lib.escape(a['severity'])}] {html_lib.escape(a['title'])}</strong> — "
+            f"{html_lib.escape(a['remediation'])}</li>"
+            for a in top_actions
+        )
+        top_html = f"<h2 style='font-size:15px;margin-top:20px'>Top 3 Priority Fixes</h2><ol>{top_items}</ol>"
+
+    scope_items = "".join(f"<li>{html_lib.escape(item)}</li>" for item in _resolve_not_tested(scan))
+    scope_html = f"<h2 style='font-size:15px;margin-top:18px'>Not Tested / Out of Scope</h2><ul>{scope_items}</ul>"
+
     return (
         "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'>"
         f"<title>SENTINEL Report {html_lib.escape(sid)}</title>"
@@ -228,6 +308,7 @@ def render_html_report(scan: dict[str, Any], scan_id: str | None = None) -> str:
         "</div>"
         "<table><thead><tr><th>Severity</th><th>Finding</th><th>Module</th><th>CWE</th><th>Remediation</th></tr></thead>"
         f"<tbody>{rows}</tbody></table>"
+        f"{top_html}{scope_html}"
         f"<div class='footer'>Generated locally by SENTINEL v{html_lib.escape(__version__)} "
         "Offline Report Engine — zero external AI calls.</div>"
         "</body></html>"

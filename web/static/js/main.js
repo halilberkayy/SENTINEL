@@ -1907,6 +1907,88 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    // ── Repo Security Audit (Multi-Language Endpoints, SAST, CI/CD, Supply Chain) ──
+    const repoAuditRunBtn = document.getElementById('repo-audit-run-btn');
+    const repoAuditPathInput = document.getElementById('repo-audit-path');
+    const repoAuditResults = document.getElementById('repo-audit-results');
+
+    if (repoAuditRunBtn) {
+        repoAuditRunBtn.addEventListener('click', async () => {
+            const path = (repoAuditPathInput?.value || '.').trim() || '.';
+            const orig = repoAuditRunBtn.textContent;
+            repoAuditRunBtn.disabled = true;
+            repoAuditRunBtn.textContent = 'Auditing...';
+            try {
+                const res = await fetch('/api/v1/blueteam/repo-audit', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ path })
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.detail || 'Repo audit failed');
+                if (repoAuditResults) {
+                    const ep = data.endpoints || {};
+                    const sc = data.supply_chain || {};
+                    const sec = data.secrets || {};
+                    const unguardedRows = (ep.unguarded || []).slice(0, 15).map(item =>
+                        `<tr><td class="mono-text">${escapeHtml(item.location)}</td><td class="mono-text">${escapeHtml(item.endpoint)}</td><td><span class="badge">${escapeHtml(item.framework)}</span></td></tr>`
+                    ).join('') || '<tr><td colspan="3" class="empty-state">No unguarded endpoints detected.</td></tr>';
+                    const findingRows = (data.findings || []).slice(0, 40).map(f =>
+                        `<tr><td><span class="badge badge-${escapeHtml(f.severity || 'info')}">${escapeHtml(String(f.severity || 'info').toUpperCase())}</span></td><td><strong>${escapeHtml(f.title)}</strong><div class="muted-desc" style="margin:2px 0 0">${escapeHtml(f.description || '')}</div></td><td class="mono-text">${escapeHtml(f.cwe_id || 'N/A')}</td><td>${escapeHtml(f.remediation || '')}</td></tr>`
+                    ).join('') || '<tr><td colspan="4" class="empty-state">No findings detected.</td></tr>';
+
+                    repoAuditResults.innerHTML = `
+                        <div class="stats-row mb-12">
+                            <div class="stat-card"><div class="stat-label">Audit Score</div><div class="stat-value">${data.score}/100</div><div class="stat-sub">${data.files_scanned} files scanned</div></div>
+                            <div class="stat-card"><div class="stat-label">Unguarded Endpoints</div><div class="stat-value stat-danger">${ep.unguarded_count || 0}</div><div class="stat-sub">of ${ep.total || 0} discovered</div></div>
+                            <div class="stat-card"><div class="stat-label">Secrets / .env</div><div class="stat-value">${(sec.masked_candidates || []).length + (sec.tracked_env_files || []).length}</div><div class="stat-sub">${sec.git_tracked_only ? 'git-tracked' : 'all files'}</div></div>
+                            <div class="stat-card"><div class="stat-label">CI/CD &amp; Supply Chain</div><div class="stat-value">${(data.ci_cd || []).length + (sc.notes || []).length + (sc.install_scripts || []).length}</div><div class="stat-sub">Lockfiles: ${(sc.lockfiles || []).join(', ') || 'none'}</div></div>
+                        </div>
+                        <h3 style="margin:14px 0 8px;font-size:13px">Unguarded Endpoints (Verify Intended Access Control)</h3>
+                        <table class="data-table mb-12"><thead><tr><th>Location</th><th>Endpoint</th><th>Framework</th></tr></thead><tbody>${unguardedRows}</tbody></table>
+                        <h3 style="margin:14px 0 8px;font-size:13px">Findings (Static Patterns · Secrets · Supply Chain · CI/CD)</h3>
+                        <table class="data-table"><thead><tr><th>Severity</th><th>Finding</th><th>CWE</th><th>Remediation</th></tr></thead><tbody>${findingRows}</tbody></table>
+                    `;
+                    repoAuditResults.style.display = 'block';
+                }
+            } catch (err) {
+                showToast(err.message || 'Repo audit failed', 'Repo Audit Error', 'error');
+            } finally {
+                repoAuditRunBtn.disabled = false;
+                repoAuditRunBtn.textContent = orig;
+            }
+        });
+    }
+
+    document.addEventListener('click', async (e) => {
+        const expBtn = e.target.closest('.repo-audit-export-btn');
+        if (!expBtn) return;
+        const fmt = expBtn.dataset.format || 'pdf';
+        const path = (repoAuditPathInput?.value || '.').trim() || '.';
+        try {
+            const res = await fetch(`/api/v1/blueteam/repo-audit/export?format=${encodeURIComponent(fmt)}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ path })
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                throw new Error(err.detail || 'Export failed');
+            }
+            const blob = await res.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `sentinel_repo_audit.${fmt}`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(url);
+        } catch (err) {
+            showToast(err.message || 'Repo audit export failed', 'Export Error', 'error');
+        }
+    });
+
     // ── Init ────────────────────────────────────────
     loadOverview();
     loadKevIntel(false);
