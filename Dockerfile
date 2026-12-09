@@ -5,13 +5,16 @@
 
 FROM python:3.11-slim AS base
 
+# Authoritative release version (keep default aligned with pyproject.toml & _version.py)
+ARG SENTINEL_VERSION=6.1.0
+
 # Labels for container metadata (OCI standard)
 LABEL org.opencontainers.image.title="SENTINEL" \
       org.opencontainers.image.description="Red team and blue team security platform" \
-      org.opencontainers.image.version="6.0.0" \
+      org.opencontainers.image.version="${SENTINEL_VERSION}" \
       org.opencontainers.image.vendor="SENTINEL Security" \
       org.opencontainers.image.source="https://github.com/halilberkayy/SENTINEL" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.licenses="LicenseRef-SENTINEL-Dual-Tier-Proprietary"
 
 # =============================================================================
 # Stage 1: Builder - install dependencies
@@ -49,7 +52,9 @@ ENV PYTHONUNBUFFERED=1 \
     # Prevent Python from writing .pyc files in container
     PYTHONHASHSEED=random \
     # Run in production mode
-    ENVIRONMENT=production
+    ENVIRONMENT=production \
+    # Default writable SQLite path inside the container when no external DB is configured
+    DATABASE_URL=sqlite+aiosqlite:////app/output/sentinel.db
 
 # Install runtime dependencies only (no compilers)
 RUN apt-get update && apt-get install -y --no-install-recommends \

@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -29,13 +29,15 @@ jobs:
         run: ruff check src tests
       - name: Black (format check)
         run: black --check src tests
+      - name: Check requirements.txt drift against poetry.lock
+        run: python3 scripts/sync_requirements.py --check
 
   typecheck:
     name: Type check (advisory)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -56,7 +58,7 @@ jobs:
         python-version: ["3.10", "3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -79,7 +81,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -99,34 +101,57 @@ jobs:
             pip-audit-report.json
 
   build:
-    name: Build distribution
+    name: Build distribution & wheel smoke test
     runs-on: ubuntu-latest
     needs: [quality, test]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Build
+      - name: Build wheel and sdist
         run: |
           pip install build
           python -m build
+      - name: Smoke-test wheel in clean virtualenv
+        run: |
+          python -m venv /tmp/sentinel-wheel-smoke
+          /tmp/sentinel-wheel-smoke/bin/pip install --upgrade pip
+          /tmp/sentinel-wheel-smoke/bin/pip install --no-cache-dir -c requirements.txt dist/*.whl
+          /tmp/sentinel-wheel-smoke/bin/sentinel --help
       - uses: actions/upload-artifact@v4
         with:
           name: dist
           path: dist/
 
   docker:
-    name: Docker build & smoke test
+    name: Docker build & runtime smoke test
     runs-on: ubuntu-latest
     needs: [build]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
-      - name: Build image
-        run: docker build -t sentinel:ci .
-      - name: Smoke test (registry loads)
+      - name: Build image with authoritative release version
         run: |
-          docker run --rm sentinel:ci python -c "from sentinel_dast.core.scanner_engine import MODULE_REGISTRY; assert len(MODULE_REGISTRY) >= 40, len(MODULE_REGISTRY); print('OK:', len(MODULE_REGISTRY), 'modules')"
+          VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["tool"]["poetry"]["version"])')
+          docker build --build-arg SENTINEL_VERSION="$VERSION" -t sentinel:ci .
+      - name: Boot default CMD and assert /health and /
+        run: |
+          trap "docker logs sentinel-ci-smoke || true; docker rm -f sentinel-ci-smoke >/dev/null 2>&1 || true" EXIT
+          docker run -d --name sentinel-ci-smoke -p 18000:8000 \
+            -e SECRET_KEY="ci-smoke-secret-key-not-for-production" \
+            -e DATABASE_URL="sqlite+aiosqlite:////app/output/ci-smoke.db" \
+            sentinel:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18000/health >/tmp/health.json 2>/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          cat /tmp/health.json
+          python3 -c 'import json; d=json.load(open("/tmp/health.json")); assert d.get("status")=="healthy", d'
+          curl -fsS http://127.0.0.1:18000/ >/tmp/root.json
+          cat /tmp/root.json
+          python3 -c 'import json; d=json.load(open("/tmp/root.json")); assert d.get("name")=="SENTINEL API" and d.get("health")=="/health", d'

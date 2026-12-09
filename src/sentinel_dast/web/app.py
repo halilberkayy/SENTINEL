@@ -4,20 +4,23 @@ FastAPI-based web dashboard with WebSocket progress reporting.
 """
 
 import asyncio
+import hmac
 import logging
 import os
 import uuid
 from typing import Any
 
 from dotenv import load_dotenv
-from fastapi import BackgroundTasks, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, PlainTextResponse, Response
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from sentinel_dast._version import __version__
 from sentinel_dast.api.v1.blueteam import router as blueteam_router
 from sentinel_dast.api.v1.engagements import router as engagement_router
 from sentinel_dast.core.exceptions import LicenseError
+from sentinel_dast.core.security.auth import AuthenticationManager
 from sentinel_dast.core.security.licensing import get_license_manager, get_module_tier, is_offensive_module
 
 from .scan_manager import ScanManager
@@ -31,6 +34,138 @@ api_key_status = "FOUND" if os.getenv("GOOGLE_AI_API_KEY") else "MISSING"
 logger.info(f"AI CONFIGURATION STATUS: GOOGLE_AI_API_KEY is {api_key_status}")
 
 app = FastAPI(title="SENTINEL")
+
+# ── Dashboard access control (local-only by default, fail-closed remote mode) ──
+MIN_DASHBOARD_TOKEN_LENGTH = 24
+PUBLIC_DASHBOARD_PATHS = frozenset({"/", "/health", "/campaigns", "/attack-map"})
+PUBLIC_DASHBOARD_PREFIXES = ("/static/",)
+
+
+def _env_truthy(name: str) -> bool:
+    return os.getenv(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _get_dashboard_static_token() -> str:
+    return os.getenv("SENTINEL_WEB_AUTH_TOKEN", "").strip()
+
+
+def _get_dashboard_jwt_secret() -> str:
+    return (os.getenv("SENTINEL_JWT_SECRET") or os.getenv("JWT_SECRET_KEY") or "").strip()
+
+
+def is_remote_dashboard_enabled() -> bool:
+    """Return True when remote dashboard binding was explicitly opted into."""
+    return _env_truthy("SENTINEL_WEB_ALLOW_REMOTE")
+
+
+def is_dashboard_auth_required() -> bool:
+    """Return True whenever dashboard endpoints must enforce bearer/JWT auth."""
+    return (
+        is_remote_dashboard_enabled() or _env_truthy("SENTINEL_WEB_REQUIRE_AUTH") or bool(_get_dashboard_static_token())
+    )
+
+
+def has_valid_dashboard_auth_config() -> bool:
+    """Return True if a strong static token (>=24 chars) or JWT secret is configured."""
+    static_token = _get_dashboard_static_token()
+    if len(static_token) >= MIN_DASHBOARD_TOKEN_LENGTH:
+        return True
+    return bool(_get_dashboard_jwt_secret())
+
+
+def validate_dashboard_remote_auth() -> None:
+    """Fail closed when remote dashboard access is requested without valid auth config."""
+    if not has_valid_dashboard_auth_config():
+        raise RuntimeError(
+            "Remote dashboard access requires authentication configuration. "
+            f"Set SENTINEL_WEB_AUTH_TOKEN (at least {MIN_DASHBOARD_TOKEN_LENGTH} characters) "
+            "or SENTINEL_JWT_SECRET / JWT_SECRET_KEY before binding to a non-loopback address."
+        )
+
+
+def verify_dashboard_credential(
+    auth_header: str | None = None,
+    query_token: str | None = None,
+    header_token: str | None = None,
+) -> tuple[bool, str]:
+    """Verify a dashboard Bearer token or SENTINEL JWT using existing auth components."""
+    candidate = ""
+    if auth_header:
+        parts = auth_header.strip().split(" ", 1)
+        if len(parts) == 2 and parts[0].lower() == "bearer":
+            candidate = parts[1].strip()
+    if not candidate and header_token:
+        candidate = header_token.strip()
+    if not candidate and query_token:
+        candidate = query_token.strip()
+
+    if not candidate:
+        return False, "Missing authentication credentials"
+
+    expected_static = _get_dashboard_static_token()
+    if len(expected_static) >= MIN_DASHBOARD_TOKEN_LENGTH and hmac.compare_digest(candidate, expected_static):
+        return True, "static_token"
+
+    jwt_secret = _get_dashboard_jwt_secret()
+    if jwt_secret:
+        try:
+            auth_manager = AuthenticationManager(secret_key=jwt_secret)
+            token_data = auth_manager.verify_token(candidate)
+            if token_data is not None:
+                return True, "jwt"
+            return False, "Invalid or expired bearer token"
+        except Exception:
+            return False, "Invalid or expired bearer token"
+
+    return False, "Invalid credentials"
+
+
+@app.middleware("http")
+async def enforce_dashboard_auth(request: Request, call_next):
+    """Enforce fail-closed authentication on /api/* when remote or auth-required mode is active."""
+    if not is_dashboard_auth_required():
+        return await call_next(request)
+
+    path = request.url.path
+    if path in PUBLIC_DASHBOARD_PATHS or any(path.startswith(prefix) for prefix in PUBLIC_DASHBOARD_PREFIXES):
+        return await call_next(request)
+
+    if not has_valid_dashboard_auth_config():
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": (
+                    "Dashboard authentication is misconfigured for remote mode. "
+                    f"Set SENTINEL_WEB_AUTH_TOKEN (>={MIN_DASHBOARD_TOKEN_LENGTH} chars) "
+                    "or SENTINEL_JWT_SECRET / JWT_SECRET_KEY."
+                )
+            },
+        )
+
+    ok, reason = verify_dashboard_credential(
+        auth_header=request.headers.get("authorization"),
+        header_token=request.headers.get("x-sentinel-token"),
+    )
+    if not ok:
+        return JSONResponse(
+            status_code=401,
+            content={"detail": reason},
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    return await call_next(request)
+
+
+@app.get("/health")
+async def dashboard_health():
+    """Health check endpoint for the local web dashboard."""
+    return {
+        "status": "healthy",
+        "service": "sentinel-dashboard",
+        "version": __version__,
+        "auth_required": is_dashboard_auth_required(),
+    }
+
 
 # Static files
 app.mount("/static", StaticFiles(directory="web/static"), name="static")
@@ -53,6 +188,7 @@ class AIReportRequest(BaseModel):
     scan_id: str
     report_type: str = "executive"
     language: str = "en"
+    opt_in_external_ai: bool = False
 
 
 class SettingsUpdate(BaseModel):
@@ -676,11 +812,15 @@ async def export_scan_report(scan_id: str, format: str = "json"):
 # ── AI narrator ───────────────────────────────────────────────────────
 @app.get("/api/ai/status")
 async def get_ai_status():
+    from sentinel_dast.reporting.ai_narrator import is_external_ai_opt_in_enabled
+
     api_key = os.getenv("GOOGLE_AI_API_KEY")
+    opt_in = is_external_ai_opt_in_enabled()
     return {
-        "available": bool(api_key),
-        "enabled": bool(api_key),
+        "available": bool(api_key) and opt_in,
+        "enabled": bool(api_key) and opt_in,
         "key_configured": bool(api_key),
+        "opt_in_enabled": opt_in,
         "provider": os.getenv("AI_PROVIDER", "gemini"),
         "model": os.getenv("AI_MODEL", "models/gemini-2.5-flash"),
     }
@@ -688,6 +828,18 @@ async def get_ai_status():
 
 @app.post("/api/ai/generate")
 async def generate_ai_report(request: AIReportRequest, background_tasks: BackgroundTasks):
+    from sentinel_dast.reporting.ai_narrator import is_external_ai_opt_in_enabled, sanitize_scan_data_for_ai
+
+    if not is_external_ai_opt_in_enabled() or not request.opt_in_external_ai:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Outbound AI report generation requires explicit opt-in. "
+                "Set SENTINEL_AI_OPT_IN=true on the server and pass opt_in_external_ai=true "
+                "in the request. Local report exports (/api/scans/{scan_id}/export) remain available offline."
+            ),
+        )
+
     api_key = os.getenv("GOOGLE_AI_API_KEY")
     if not api_key:
         raise HTTPException(status_code=400, detail="AI not configured. Set GOOGLE_AI_API_KEY in .env file")
@@ -701,8 +853,14 @@ async def generate_ai_report(request: AIReportRequest, background_tasks: Backgro
     if not scan_results:
         raise HTTPException(status_code=404, detail="Scan results not found. Make sure a scan has completed.")
 
+    sanitized_payload = sanitize_scan_data_for_ai(scan_results, detailed=True)
     background_tasks.add_task(
-        _generate_ai_report_task, request.scan_id, scan_results, request.report_type, request.language
+        _generate_ai_report_task,
+        request.scan_id,
+        sanitized_payload,
+        request.report_type,
+        request.language,
+        True,
     )
     return {"message": "AI report generation started", "scan_id": request.scan_id}
 
@@ -753,6 +911,19 @@ async def get_cvss_info(vuln_type: str):
 # ── WebSocket ─────────────────────────────────────────────────────────
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
+    if is_dashboard_auth_required():
+        if not has_valid_dashboard_auth_config():
+            await websocket.close(code=1011, reason="Dashboard auth misconfigured")
+            return
+        ok, _ = verify_dashboard_credential(
+            auth_header=websocket.headers.get("authorization"),
+            query_token=websocket.query_params.get("token"),
+            header_token=websocket.headers.get("x-sentinel-token"),
+        )
+        if not ok:
+            await websocket.close(code=1008, reason="Unauthorized")
+            return
+
     await websocket.accept()
     scan_manager.connected_clients.append(websocket)
     try:
@@ -866,13 +1037,15 @@ async def run_scan_task(scan_id: str, url: str, modules: list[str], auto: bool =
         except Exception as alert_error:
             logger.warning(f"Alerting step failed: {alert_error}")
 
+        from sentinel_dast.reporting.ai_narrator import is_external_ai_opt_in_enabled
+
         await scan_manager.broadcast(
             {
                 "type": "complete",
                 "scan_id": scan_id,
                 "results": final_results,
                 "summary": scan_manager.engine.get_scan_summary(),
-                "ai_available": bool(os.getenv("GOOGLE_AI_API_KEY")),
+                "ai_available": bool(os.getenv("GOOGLE_AI_API_KEY")) and is_external_ai_opt_in_enabled(),
             }
         )
 
@@ -941,8 +1114,14 @@ async def _run_tool_task(scan_id: str, tool: str, target: str, profile: str = "q
         await scan_manager.broadcast({"type": "tool_error", "scan_id": scan_id, "tool": tool, "error": str(e)})
 
 
-async def _generate_ai_report_task(scan_id: str, scan_results: dict, report_type: str, language: str) -> None:
-    """Generate AI-powered report in background."""
+async def _generate_ai_report_task(
+    scan_id: str,
+    scan_results: dict,
+    report_type: str,
+    language: str,
+    allow_external_ai: bool = False,
+) -> None:
+    """Generate AI-powered report in background using allowlisted, sanitized scan summaries."""
     try:
         from sentinel_dast.reporting.ai_narrator import AINarrator, AIProvider, NarratorConfig
 
@@ -951,6 +1130,7 @@ async def _generate_ai_report_task(scan_id: str, scan_results: dict, report_type
             api_key=os.getenv("GOOGLE_AI_API_KEY"),
             model=os.getenv("AI_MODEL", "models/gemini-2.5-flash"),
             language=language,
+            allow_external_ai=allow_external_ai,
         )
 
         narrator = AINarrator(config)

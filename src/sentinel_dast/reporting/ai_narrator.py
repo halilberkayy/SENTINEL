@@ -16,12 +16,138 @@ import asyncio
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
+
+from sentinel_dast.blueteam.evidence_vault import redact_secrets
 
 logger = logging.getLogger(__name__)
+
+_URL_RE = re.compile(r"https?://[^\s\"'<>]+", re.IGNORECASE)
+_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
+_SENSITIVE_HEADER_LINE_RE = re.compile(
+    r"(?im)^(authorization|cookie|set-cookie|x-api-key|x-auth-token|proxy-authorization)\s*:.*$"
+)
+_SENSITIVE_KV_RE = re.compile(
+    r"(?i)\b(sessionid|jsessionid|phpsessid|csrftoken|access_token|refresh_token|id_token|api_key|apikey|client_secret|auth_token|password|passwd|secret)\s*=\s*[^\s;&,\"']+"
+)
+_ALLOWED_SEVERITIES = frozenset({"critical", "high", "medium", "low", "info"})
+
+
+def is_external_ai_opt_in_enabled() -> bool:
+    """Return True only when explicit environment opt-in for outbound AI reporting is set."""
+    return os.getenv("SENTINEL_AI_OPT_IN", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def strip_url_sensitive_parts(url: str) -> str:
+    """Strip query parameters, fragments, and embedded credentials from a URL."""
+    raw = str(url or "").strip()
+    if not raw:
+        return "Unknown"
+    try:
+        parts = urlsplit(raw)
+        if not parts.scheme or not parts.netloc:
+            return raw.split("?", 1)[0].split("#", 1)[0]
+        host = parts.hostname or ""
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        netloc = f"{host}:{parts.port}" if parts.port else host
+        return urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+    except Exception:
+        return raw.split("?", 1)[0].split("#", 1)[0]
+
+
+def _sanitize_text_for_ai(value: Any, *, max_len: int = 300) -> str:
+    """Redact secrets, cookies, headers, JWTs, and URL query strings from text."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    text = _URL_RE.sub(lambda m: strip_url_sensitive_parts(m.group(0)), text)
+    text = _SENSITIVE_HEADER_LINE_RE.sub(r"\1: [REDACTED]", text)
+    text = _JWT_RE.sub("[REDACTED_JWT]", text)
+    text = _SENSITIVE_KV_RE.sub(r"\1=[REDACTED]", text)
+    text = redact_secrets(text)
+    return text[:max_len]
+
+
+def sanitize_vulnerability_for_ai(vuln: dict[str, Any], *, detailed: bool = False) -> dict[str, Any]:
+    """Build an allowlisted vulnerability record safe for outbound AI narrative generation.
+
+    Drops raw evidence, HTTP headers, cookies, payloads, request/response bodies,
+    and URL query strings.
+    """
+    raw_sev = str(vuln.get("severity", "info")).strip().lower()
+    severity = raw_sev if raw_sev in _ALLOWED_SEVERITIES else "info"
+
+    sanitized: dict[str, Any] = {
+        "title": _sanitize_text_for_ai(vuln.get("title", "Unknown"), max_len=160),
+        "severity": severity,
+        "type": _sanitize_text_for_ai(vuln.get("type", "unknown"), max_len=80),
+    }
+    if vuln.get("module"):
+        sanitized["module"] = _sanitize_text_for_ai(vuln.get("module"), max_len=80)
+    if vuln.get("cvss_score") is not None:
+        sanitized["cvss_score"] = vuln.get("cvss_score")
+    if vuln.get("cvss_vector"):
+        sanitized["cvss_vector"] = _sanitize_text_for_ai(vuln.get("cvss_vector"), max_len=80)
+    if vuln.get("cwe_id"):
+        sanitized["cwe_id"] = _sanitize_text_for_ai(vuln.get("cwe_id"), max_len=40)
+    if vuln.get("remediation"):
+        sanitized["remediation"] = _sanitize_text_for_ai(vuln.get("remediation"), max_len=240)
+    if detailed and vuln.get("description"):
+        sanitized["description"] = _sanitize_text_for_ai(vuln.get("description"), max_len=200)
+    return sanitized
+
+
+def sanitize_scan_data_for_ai(scan_data: dict[str, Any], *, detailed: bool = False) -> dict[str, Any]:
+    """Build a shared allowlisted reporting payload before any external AI provider call."""
+    target = strip_url_sensitive_parts(str(scan_data.get("url") or scan_data.get("target") or "Unknown"))
+    timestamp = _sanitize_text_for_ai(
+        scan_data.get("timestamp") or scan_data.get("completed_at") or datetime.now().isoformat(),
+        max_len=64,
+    )
+
+    severity_counts = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
+    collected: list[dict[str, Any]] = []
+
+    if "results" in scan_data and isinstance(scan_data.get("results"), list):
+        for result in scan_data.get("results", []):
+            if not isinstance(result, dict):
+                continue
+            mod_name = result.get("module")
+            for vuln in result.get("vulnerabilities", []) or []:
+                if not isinstance(vuln, dict):
+                    continue
+                enriched = dict(vuln)
+                if mod_name and "module" not in enriched:
+                    enriched["module"] = mod_name
+                clean_v = sanitize_vulnerability_for_ai(enriched, detailed=detailed)
+                sev = clean_v["severity"]
+                severity_counts[sev] = severity_counts.get(sev, 0) + 1
+                collected.append(clean_v)
+    elif "vulnerabilities" in scan_data and isinstance(scan_data.get("vulnerabilities"), list):
+        for vuln in scan_data.get("vulnerabilities", []):
+            if not isinstance(vuln, dict):
+                continue
+            clean_v = sanitize_vulnerability_for_ai(vuln, detailed=detailed)
+            sev = clean_v["severity"]
+            severity_counts[sev] = severity_counts.get(sev, 0) + 1
+            collected.append(clean_v)
+
+    severity_order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+    collected.sort(key=lambda x: severity_order.get(x["severity"], 5))
+
+    return {
+        "target": target,
+        "timestamp": timestamp,
+        "total_vulnerabilities": sum(severity_counts.values()),
+        "severity_counts": severity_counts,
+        "vulnerabilities": collected[:20],
+    }
 
 
 class AIProvider(Enum):
@@ -42,9 +168,12 @@ class NarratorConfig:
     temperature: float = 0.7
     max_tokens: int = 4096
     language: str = "en"  # en, tr, de, fr, es
+    allow_external_ai: bool | None = None
 
     def __post_init__(self):
-        """Load API key from environment if not provided"""
+        """Load API key and explicit opt-in flag from environment if not provided."""
+        if self.allow_external_ai is None:
+            self.allow_external_ai = is_external_ai_opt_in_enabled()
         if not self.api_key:
             env_keys = {
                 AIProvider.GEMINI: "GOOGLE_AI_API_KEY",
@@ -181,11 +310,20 @@ Create a detailed remediation plan:"""
 
     @property
     def is_configured(self) -> bool:
-        """Check if AI narrator is properly configured with API key."""
-        return bool(self.config.api_key and len(self.config.api_key) > 10)
+        """Check if AI narrator is properly configured with API key and explicit opt-in."""
+        return bool(self.config.allow_external_ai and self.config.api_key and len(self.config.api_key) > 10)
+
+    def _require_opt_in(self) -> None:
+        """Fail closed unless outbound external AI reporting has been explicitly opted into."""
+        if not self.config.allow_external_ai:
+            raise PermissionError(
+                "Outbound AI reporting is disabled by default to protect customer data. "
+                "Set SENTINEL_AI_OPT_IN=true (or pass allow_external_ai=True) to explicitly opt in."
+            )
 
     async def initialize(self):
         """Initialize the AI client"""
+        self._require_opt_in()
         if self.config.provider == AIProvider.GEMINI:
             await self._init_gemini()
         elif self.config.provider == AIProvider.OPENAI:
@@ -292,7 +430,8 @@ Create a detailed remediation plan:"""
         Returns:
             Attack scenario narrative
         """
-        vuln_summary = json.dumps(vulnerability, indent=2, default=str)
+        sanitized_vuln = sanitize_vulnerability_for_ai(vulnerability, detailed=True)
+        vuln_summary = json.dumps(sanitized_vuln, indent=2, default=str)
         prompt = self.ATTACK_SCENARIO_PROMPT.format(vulnerability=vuln_summary)
 
         return await self._generate_completion(prompt)
@@ -307,7 +446,10 @@ Create a detailed remediation plan:"""
         Returns:
             Remediation plan narrative
         """
-        vuln_summary = json.dumps(vulnerabilities, indent=2, default=str)
+        sanitized_vulns = [
+            sanitize_vulnerability_for_ai(v, detailed=True) for v in vulnerabilities if isinstance(v, dict)
+        ]
+        vuln_summary = json.dumps(sanitized_vulns, indent=2, default=str)
         prompt = self.REMEDIATION_PROMPT.format(vulnerabilities=vuln_summary)
 
         return await self._generate_completion(prompt)
@@ -367,6 +509,7 @@ Create a detailed remediation plan:"""
         Returns:
             AI-generated text
         """
+        self._require_opt_in()
         if not self._client:
             await self.initialize()
 
@@ -378,8 +521,9 @@ Create a detailed remediation plan:"""
             elif self.config.provider == AIProvider.ANTHROPIC:
                 return await self._anthropic_completion(prompt)
         except Exception as e:
-            logger.error(f"AI completion failed: {e}")
-            return f"[AI Generation Error: {str(e)}]"
+            safe_err = _sanitize_text_for_ai(str(e), max_len=200)
+            logger.error("AI completion failed (%s): %s", type(e).__name__, safe_err)
+            return f"[AI Generation Error: {safe_err}]"
 
     async def _gemini_completion(self, prompt: str) -> str:
         """Generate completion using Google Gemini"""
@@ -422,36 +566,18 @@ Create a detailed remediation plan:"""
 
     def _prepare_scan_summary(self, scan_data: dict[str, Any], detailed: bool = False) -> str:
         """
-        Prepare scan data summary for AI prompt.
+        Prepare an allowlisted, redacted scan summary for an outbound AI prompt.
 
-        Args:
-            scan_data: Full scan results
-            detailed: Include full vulnerability details
-
-        Returns:
-            Formatted summary string
+        Raw evidence, headers, cookies, secrets, and URL query strings are stripped
+        before formatting.
         """
-        target = scan_data.get("url", "Unknown")
-        timestamp = scan_data.get("timestamp", datetime.now().isoformat())
-        results = scan_data.get("results", [])
-
-        # Count vulnerabilities by severity
-        severity_counts = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
-        all_vulns = []
-
-        for result in results:
-            vulns = result.get("vulnerabilities", [])
-            for vuln in vulns:
-                sev = vuln.get("severity", "info").lower()
-                severity_counts[sev] = severity_counts.get(sev, 0) + 1
-                all_vulns.append(vuln)
-
-        total = sum(severity_counts.values())
+        sanitized = sanitize_scan_data_for_ai(scan_data, detailed=detailed)
+        severity_counts = sanitized["severity_counts"]
 
         summary_lines = [
-            f"Target: {target}",
-            f"Scan Date: {timestamp}",
-            f"Total Vulnerabilities: {total}",
+            f"Target: {sanitized['target']}",
+            f"Scan Date: {sanitized['timestamp']}",
+            f"Total Vulnerabilities: {sanitized['total_vulnerabilities']}",
             "",
             "Severity Breakdown:",
             f"  - Critical: {severity_counts['critical']}",
@@ -462,30 +588,21 @@ Create a detailed remediation plan:"""
             "",
         ]
 
-        if all_vulns:
+        if sanitized["vulnerabilities"]:
             summary_lines.append("Vulnerabilities Found:")
+            for vuln in sanitized["vulnerabilities"]:
+                summary_lines.append(f"\n- {vuln['title']}")
+                summary_lines.append(f"  Severity: {vuln['severity']}")
+                summary_lines.append(f"  Type: {vuln['type']}")
 
-            # Sort by severity
-            severity_order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
-            sorted_vulns = sorted(all_vulns, key=lambda x: severity_order.get(x.get("severity", "info").lower(), 5))
-
-            for vuln in sorted_vulns[:20]:  # Limit to top 20
-                summary_lines.append(f"\n- {vuln.get('title', 'Unknown')}")
-                summary_lines.append(f"  Severity: {vuln.get('severity', 'Unknown')}")
-                summary_lines.append(f"  Type: {vuln.get('type', 'Unknown')}")
-
-                if vuln.get("cvss_score"):
-                    summary_lines.append(f"  CVSS: {vuln.get('cvss_score')}")
+                if vuln.get("cvss_score") is not None:
+                    summary_lines.append(f"  CVSS: {vuln['cvss_score']}")
                 if vuln.get("cwe_id"):
-                    summary_lines.append(f"  CWE: {vuln.get('cwe_id')}")
-
-                if detailed:
-                    summary_lines.append(f"  Description: {vuln.get('description', '')[:200]}")
-                    evidence = vuln.get("evidence", {})
-                    if evidence.get("url"):
-                        summary_lines.append(f"  Affected URL: {evidence['url']}")
-                    if evidence.get("parameter"):
-                        summary_lines.append(f"  Parameter: {evidence['parameter']}")
+                    summary_lines.append(f"  CWE: {vuln['cwe_id']}")
+                if detailed and vuln.get("description"):
+                    summary_lines.append(f"  Description: {vuln['description']}")
+                if detailed and vuln.get("remediation"):
+                    summary_lines.append(f"  Remediation: {vuln['remediation']}")
 
         return "\n".join(summary_lines)
 
@@ -499,6 +616,7 @@ async def generate_ai_summary(
     api_key: str | None = None,
     model: str = "models/gemini-3-flash-preview",
     language: str = "en",
+    allow_external_ai: bool | None = None,
 ) -> dict[str, str]:
     """
     Generate AI-powered report summary.
@@ -509,11 +627,18 @@ async def generate_ai_summary(
         api_key: API key (or set via environment variable)
         model: Model name
         language: Report language ('en', 'tr', etc.)
+        allow_external_ai: Explicit opt-in flag (defaults to SENTINEL_AI_OPT_IN env var)
 
     Returns:
         Dict with all narrative sections
     """
-    config = NarratorConfig(provider=AIProvider(provider.lower()), api_key=api_key, model=model, language=language)
+    config = NarratorConfig(
+        provider=AIProvider(provider.lower()),
+        api_key=api_key,
+        model=model,
+        language=language,
+        allow_external_ai=allow_external_ai,
+    )
 
     narrator = AINarrator(config)
     return await narrator.generate_full_report(scan_data)

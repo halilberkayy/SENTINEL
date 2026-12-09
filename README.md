@@ -46,8 +46,12 @@ git clone https://github.com/halilberkayy/SENTINEL.git
 cd SENTINEL
 pip install -e .
 
-# Start the web console on http://127.0.0.1:8000
+# Start the local web dashboard (binds to 127.0.0.1:8000 by default)
 python3 web_app.py
+
+# Start the Enterprise REST API (JWT-authenticated; also the Docker default CMD)
+scanner-api
+# or: uvicorn sentinel_dast.api.app:app --host 0.0.0.0 --port 8000
 
 # Run a passive baseline scan from the CLI
 sentinel -u https://example.com --profile bounty --no-interactive
@@ -56,6 +60,12 @@ sentinel -u https://example.com --profile bounty --no-interactive
 sentinel-playbook list
 sentinel-playbook run corporate_perimeter_audit -u https://example.com
 ```
+
+### Entry points & security defaults
+
+- **Local Dashboard (`web_app.py` / `sentinel_dast.web.app`)** binds strictly to loopback (`127.0.0.1:8000`) by default. To expose it on a non-loopback interface, you must explicitly opt in (`--allow-remote` or `SENTINEL_WEB_ALLOW_REMOTE=true`) **and** configure `SENTINEL_WEB_AUTH_TOKEN` (minimum 24 characters) or `SENTINEL_JWT_SECRET` / `JWT_SECRET_KEY`; startup and `/api/*` + `/ws` fail closed when authentication is missing.
+- **Enterprise API (`scanner-api` / `sentinel_dast.api.app`)** is the containerized production service (`Dockerfile` default `CMD`), enforcing JWT authentication on `/api/v1/*` and exposing `/health`, `/ready`, `/metrics`, and `/`.
+- **Outbound AI reporting** is disabled by default. Generating AI narratives via `/api/ai/generate` or `AINarrator` requires explicit opt-in (`SENTINEL_AI_OPT_IN=true` and `opt_in_external_ai=true`), and outbound prompts use an allowlisted summary with URL query strings, secrets, raw headers, cookies, and raw evidence stripped. Local exports (`/api/scans/{scan_id}/export` in JSON, SARIF, Markdown, and HTML) remain fully offline.
 
 ### Managing Ed25519 licenses
 
@@ -76,7 +86,7 @@ sentinel-license list-issued
 sentinel-license revoke LIC-XXXXXXXXXXXX --reason "Engagement completed"
 ```
 
-Keep `config/license_private.pem` offline on the issuing machine. Never commit `.pem`, `.lic`, or internal PDF files (`.gitignore` blocks them by default).
+Keep `config/license_private.pem` offline on the issuing machine. Never commit `.pem`, `.lic`, or internal PDF files (`.gitignore` blocks them by default). Revocations are enforced locally via `config/revoked_licenses.json` (or `SENTINEL_REVOKED_LICENSES_FILE`); see [SECURITY.md](SECURITY.md#offline-license-revocation-model) for offline distribution and limitations.
 
 ![SENTINEL MITRE ATT&CK Coverage Matrix](docs/images/mitre-matrix.png)
 
@@ -84,11 +94,14 @@ Keep `config/license_private.pem` offline on the issuing machine. Never commit `
 
 Webshell deployment, data extraction, password cracking, persistence implants, C2, and traffic obfuscation are not part of SENTINEL. The tool detects, verifies, correlates, and reports findings.
 
-## Verification
+## Verification & reproducible installs
+
+`pyproject.toml` and `poetry.lock` are the single authoritative dependency set for CI and Docker. `requirements.txt` is auto-generated from `poetry.lock` (`python3 scripts/sync_requirements.py`) and verified for drift in CI.
 
 ```bash
 poetry run ruff check src tests
 poetry run black --check src tests
+python3 scripts/sync_requirements.py --check
 poetry run pytest tests/ -o addopts= -q
 ```
 
