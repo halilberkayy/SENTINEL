@@ -293,6 +293,24 @@
                     <div id="findings-grid" class="findings-grid"></div>
                 </div>
 
+                <div id="offline-report-section" class="card">
+                    <div class="card-header">
+                        <h2>Direct Offline Report</h2>
+                        <span class="badge badge-success">Offline · No AI</span>
+                    </div>
+                    <p class="muted" style="padding:0 18px 10px;font-size:12px">
+                        Export findings directly from local scan data without sending anything to an external AI provider.
+                    </p>
+                    <div class="ai-controls">
+                        <button class="offline-export-btn btn-primary" type="button" data-format="pdf">Download PDF (.pdf)</button>
+                        <button class="offline-export-btn" type="button" data-format="md">Download Markdown (.md)</button>
+                        <button class="offline-export-btn" type="button" data-format="txt">Download Plain Text (.txt)</button>
+                        <button class="offline-export-btn btn-ghost" type="button" data-format="html">HTML</button>
+                        <button class="offline-export-btn btn-ghost" type="button" data-format="json">JSON</button>
+                        <button class="offline-export-btn btn-ghost" type="button" data-format="sarif">SARIF</button>
+                    </div>
+                </div>
+
                 <div id="ai-intel-section" class="card">
                     <div class="card-header">
                         <h2>AI Narrative Report</h2>

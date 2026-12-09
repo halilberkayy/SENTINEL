@@ -624,6 +624,29 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     document.addEventListener('click', async (e) => {
+        const offlineBtn = e.target.closest('.offline-export-btn');
+        if (offlineBtn) {
+            const fmt = offlineBtn.dataset.format || 'pdf';
+            let targetScanId = currentScanId;
+            if (!targetScanId) {
+                try {
+                    const histRes = await fetch('/api/scans/history?limit=1');
+                    if (histRes.ok) {
+                        const histData = await histRes.json();
+                        if (histData.scans && histData.scans.length > 0) {
+                            targetScanId = histData.scans[0].scan_id;
+                        }
+                    }
+                } catch (_) {}
+            }
+            if (!targetScanId) {
+                showToast('Run a scan first before exporting an offline report.', 'No Scan Available', 'error');
+                return;
+            }
+            window.location.href = `/api/scans/${encodeURIComponent(targetScanId)}/export?format=${encodeURIComponent(fmt)}`;
+            return;
+        }
+
         const aiBtn = e.target.closest('.ai-btn');
         if (!aiBtn) return;
         const type = aiBtn.dataset.type;
@@ -1335,6 +1358,9 @@ document.addEventListener('DOMContentLoaded', () => {
                             <td><span class="badge">${s.vulnerability_count ?? 0}</span></td>
                             <td class="mono-text">${escapeHtml(String(s.completed_at || s.saved_at || '').slice(0, 19).replace('T', ' '))}</td>
                             <td class="row-inline">
+                                <a class="pill-btn" href="/api/scans/${encodeURIComponent(s.scan_id)}/export?format=pdf">PDF</a>
+                                <a class="pill-btn" href="/api/scans/${encodeURIComponent(s.scan_id)}/export?format=md">MD</a>
+                                <a class="pill-btn" href="/api/scans/${encodeURIComponent(s.scan_id)}/export?format=txt">TXT</a>
                                 <a class="pill-btn" href="/api/scans/${encodeURIComponent(s.scan_id)}/export?format=json">JSON</a>
                                 <a class="pill-btn" href="/api/scans/${encodeURIComponent(s.scan_id)}/export?format=sarif">SARIF</a>
                                 <a class="pill-btn" href="/api/scans/${encodeURIComponent(s.scan_id)}/export?format=html">HTML</a>
@@ -1865,6 +1891,9 @@ document.addEventListener('DOMContentLoaded', () => {
                         <span class="status-pill">Findings: ${r.total_vulnerabilities}</span>
                         ${r.hardening_grade ? `<span class="status-pill ok">Hardening: ${escapeHtml(r.hardening_grade)} (${r.hardening_score}/100)</span>` : ''}
                         ${r.evidence_id ? `<span class="status-pill">Evidence: ${escapeHtml(r.evidence_id)}</span>` : ''}
+                        <a class="pill-btn" href="/api/scans/${encodeURIComponent(r.run_id)}/export?format=pdf">Export PDF</a>
+                        <a class="pill-btn" href="/api/scans/${encodeURIComponent(r.run_id)}/export?format=md">Export MD</a>
+                        <a class="pill-btn" href="/api/scans/${encodeURIComponent(r.run_id)}/export?format=txt">Export TXT</a>
                         <a class="pill-btn" href="/api/scans/${encodeURIComponent(r.run_id)}/export?format=json">Export JSON</a>
                         <a class="pill-btn" href="/api/scans/${encodeURIComponent(r.run_id)}/export?format=sarif">Export SARIF</a>
                         <a class="pill-btn" href="/api/scans/${encodeURIComponent(r.run_id)}/export?format=html">Export HTML</a>

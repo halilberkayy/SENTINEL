@@ -30,7 +30,13 @@ def write_ci_outputs(
     if output_file:
         path = Path(output_file)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(scanner.export_results(output), encoding="utf-8")
+        if output == "pdf":
+            from sentinel_dast.reporting.offline_report import render_pdf_report
+
+            raw_json = json.loads(scanner.export_results("json"))
+            path.write_bytes(render_pdf_report(raw_json))
+        else:
+            path.write_text(scanner.export_results(output), encoding="utf-8")
     if json_summary:
         path = Path(json_summary)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -69,9 +75,9 @@ def validate_url(url: str) -> bool:
 @click.option(
     "--output",
     "-o",
-    type=click.Choice(["txt", "json", "html", "md", "sarif"]),
+    type=click.Choice(["txt", "json", "html", "md", "pdf", "sarif"]),
     default="txt",
-    help="Report output format",
+    help="Report output format (offline, no AI)",
 )
 @click.option(
     "--output-file",

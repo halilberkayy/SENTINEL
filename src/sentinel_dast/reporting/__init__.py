@@ -16,6 +16,12 @@ from .ai_narrator import (
     strip_url_sensitive_parts,
 )
 from .formatters import HTMLFormatter, JSONFormatter, TXTFormatter
+from .offline_report import (
+    render_html_report,
+    render_markdown_report,
+    render_pdf_report,
+    render_plain_txt_report,
+)
 from .poc_generator import PoCGenerator, generate_poc_for_vulnerability
 from .sarif_formatter import SARIFFormatter, format_as_sarif
 from .templates import ReportTemplateManager
@@ -27,6 +33,11 @@ __all__ = [
     "HTMLFormatter",
     "SARIFFormatter",
     "format_as_sarif",
+    # Offline Direct Reports (No AI)
+    "render_plain_txt_report",
+    "render_markdown_report",
+    "render_html_report",
+    "render_pdf_report",
     # Templates
     "ReportTemplateManager",
     # PoC Generator

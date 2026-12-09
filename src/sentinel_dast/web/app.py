@@ -703,9 +703,16 @@ async def diff_two_scans(baseline_id: str, current_id: str):
 
 @app.get("/api/scans/{scan_id}/export")
 async def export_scan_report(scan_id: str, format: str = "json"):
-    """Export any stored scan as JSON, Markdown, HTML, or SARIF with download headers."""
-    import html as html_lib
+    """Export any stored scan offline (no AI calls) as PDF, MD, TXT, HTML, JSON, or SARIF."""
     import json as json_lib
+
+    from sentinel_dast.reporting.offline_report import (
+        extract_scan_vulnerabilities,
+        render_html_report,
+        render_markdown_report,
+        render_pdf_report,
+        render_plain_txt_report,
+    )
 
     scan = scan_manager.get_scan_results(scan_id)
     if not scan:
@@ -720,12 +727,7 @@ async def export_scan_report(scan_id: str, format: str = "json"):
             headers={"Content-Disposition": f'attachment; filename="sentinel_{scan_id}.json"'},
         )
 
-    vulns: list[dict[str, Any]] = []
-    for mod in scan.get("results", []):
-        for v in mod.get("vulnerabilities", []) or []:
-            item = dict(v)
-            item.setdefault("module", mod.get("module", "unknown"))
-            vulns.append(item)
+    vulns = extract_scan_vulnerabilities(scan)
 
     if fmt == "sarif":
         sarif_doc = {
@@ -733,7 +735,7 @@ async def export_scan_report(scan_id: str, format: str = "json"):
             "version": "2.1.0",
             "runs": [
                 {
-                    "tool": {"driver": {"name": "SENTINEL", "version": "6.1.0", "rules": []}},
+                    "tool": {"driver": {"name": "SENTINEL", "version": __version__, "rules": []}},
                     "results": [
                         {
                             "ruleId": str(v.get("cwe_id") or v.get("type") or "SENTINEL-FINDING"),
@@ -754,59 +756,38 @@ async def export_scan_report(scan_id: str, format: str = "json"):
             headers={"Content-Disposition": f'attachment; filename="sentinel_{scan_id}.sarif"'},
         )
 
-    if fmt == "md":
-        lines = [
-            f"# SENTINEL Security Report — `{scan_id}`",
-            "",
-            f"- **Target:** `{scan.get('url', '')}`",
-            f"- **Completed:** `{scan.get('completed_at', '')}`",
-            f"- **Total Findings:** {len(vulns)}",
-            "",
-            "## Findings",
-            "",
-        ]
-        for idx, v in enumerate(vulns, start=1):
-            lines.append(f"### {idx}. [{str(v.get('severity', 'info')).upper()}] {v.get('title', 'Finding')}")
-            lines.append(f"- **Module:** `{v.get('module', 'unknown')}` · **CWE:** `{v.get('cwe_id') or 'N/A'}`")
-            if v.get("description"):
-                lines.append(f"- **Description:** {v['description']}")
-            if v.get("remediation"):
-                lines.append(f"- **Remediation:** {v['remediation']}")
-            lines.append("")
+    if fmt in {"md", "markdown"}:
         return PlainTextResponse(
-            content="\n".join(lines),
-            media_type="text/markdown",
+            content=render_markdown_report(scan, scan_id=scan_id),
+            media_type="text/markdown; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="sentinel_{scan_id}.md"'},
         )
 
+    if fmt in {"txt", "text"}:
+        return PlainTextResponse(
+            content=render_plain_txt_report(scan, scan_id=scan_id),
+            media_type="text/plain; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="sentinel_{scan_id}.txt"'},
+        )
+
+    if fmt == "pdf":
+        pdf_bytes = render_pdf_report(scan, scan_id=scan_id)
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="sentinel_{scan_id}.pdf"'},
+        )
+
     if fmt == "html":
-        rows = "".join(
-            f"<tr><td><strong>{html_lib.escape(str(v.get('severity', 'info')).upper())}</strong></td>"
-            f"<td>{html_lib.escape(str(v.get('title', 'Finding')))}</td>"
-            f"<td><code>{html_lib.escape(str(v.get('module', '')))}</code></td>"
-            f"<td><code>{html_lib.escape(str(v.get('cwe_id', '')))}</code></td>"
-            f"<td>{html_lib.escape(str(v.get('remediation', '')))}</td></tr>"
-            for v in vulns
-        )
-        html_doc = (
-            "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'>"
-            f"<title>SENTINEL Report {html_lib.escape(scan_id)}</title>"
-            "<style>body{font-family:system-ui,sans-serif;max-width:1080px;margin:32px auto;color:#111827;line-height:1.5}"
-            "table{width:100%;border-collapse:collapse;margin-top:16px}th,td{border:1px solid #d1d5db;padding:8px 10px;text-align:left;font-size:13px}"
-            "th{background:#f3f4f6}</style></head><body>"
-            f"<h1>SENTINEL Executive Security Report</h1>"
-            f"<p><strong>Scan ID:</strong> <code>{html_lib.escape(scan_id)}</code> · "
-            f"<strong>Target:</strong> <code>{html_lib.escape(str(scan.get('url', '')))}</code> · "
-            f"<strong>Total Findings:</strong> {len(vulns)}</p>"
-            f"<table><thead><tr><th>Severity</th><th>Title</th><th>Module</th><th>CWE</th><th>Remediation</th></tr></thead>"
-            f"<tbody>{rows or '<tr><td colspan=5>No findings recorded.</td></tr>'}</tbody></table></body></html>"
-        )
         return HTMLResponse(
-            content=html_doc,
+            content=render_html_report(scan, scan_id=scan_id),
             headers={"Content-Disposition": f'attachment; filename="sentinel_{scan_id}.html"'},
         )
 
-    raise HTTPException(status_code=400, detail="Unsupported export format. Use json, sarif, md, or html.")
+    raise HTTPException(
+        status_code=400,
+        detail="Unsupported export format. Use pdf, md, txt, html, json, or sarif.",
+    )
 
 
 # ── AI narrator ───────────────────────────────────────────────────────
