@@ -27,20 +27,22 @@ class DatabaseManager:
         """
         # Choose appropriate pool based on database type
         if "sqlite" in database_url:
-            # SQLite doesn't support connection pooling well
-            poolclass = NullPool
+            # SQLite with NullPool does not accept pool_size / max_overflow
+            engine_kwargs: dict = {
+                "echo": echo,
+                "poolclass": NullPool,
+            }
         else:
             # PostgreSQL, MySQL, etc.
-            poolclass = QueuePool
+            engine_kwargs = {
+                "echo": echo,
+                "poolclass": QueuePool,
+                "pool_size": 20,
+                "max_overflow": 10,
+                "pool_pre_ping": True,  # Verify connections before checkout
+            }
 
-        self.engine = create_async_engine(
-            database_url,
-            echo=echo,
-            poolclass=poolclass,
-            pool_size=20,
-            max_overflow=10,
-            pool_pre_ping=True,  # Verify connections before checkout
-        )
+        self.engine = create_async_engine(database_url, **engine_kwargs)
 
         self.session_factory = async_sessionmaker(
             self.engine,

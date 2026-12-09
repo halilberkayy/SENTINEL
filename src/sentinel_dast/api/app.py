@@ -4,6 +4,7 @@ Enterprise FastAPI application with full feature set.
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
 import structlog
 from fastapi import FastAPI, HTTPException, Request, status
@@ -143,7 +144,7 @@ async def health_check():
     return {
         "status": "healthy",
         "version": __version__,
-        "timestamp": structlog.processors.TimeStamper()(None, None, None)["timestamp"],
+        "timestamp": datetime.now(UTC).isoformat(),
     }
 
 
@@ -190,7 +191,7 @@ async def detailed_health_check():
         "status": "healthy" if overall_healthy else "degraded",
         "version": __version__,
         "components": components,
-        "timestamp": structlog.processors.TimeStamper()(None, None, None)["timestamp"],
+        "timestamp": datetime.now(UTC).isoformat(),
     }
 
 
