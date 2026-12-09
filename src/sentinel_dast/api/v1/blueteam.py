@@ -8,9 +8,20 @@ import structlog
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
 
+from sentinel_dast.blueteam.code_analyzer import get_available_sast_tools, run_blueteam_code_audit
+from sentinel_dast.blueteam.detection_rules import generate_defensive_rules
+from sentinel_dast.blueteam.evidence_vault import EvidenceVault
 from sentinel_dast.blueteam.hardening import HardeningAnalyzer
 from sentinel_dast.blueteam.incident_tracker import IncidentTracker
 from sentinel_dast.blueteam.ioc_checker import IOCChecker
+from sentinel_dast.blueteam.kev_tracker import (
+    BUILTIN_KEV_ADVISORIES,
+    OWASP_2025_STANDARDS,
+    fetch_live_cisa_kev,
+    match_technologies_against_kev,
+)
+from sentinel_dast.blueteam.log_analyzer import analyze_access_logs
+from sentinel_dast.core.finding_critic import evaluate_and_correlate_findings
 
 logger = structlog.get_logger()
 
@@ -20,6 +31,14 @@ router = APIRouter(prefix="/blueteam", tags=["Blue Team"])
 _ioc_checker: IOCChecker | None = None
 _hardening: HardeningAnalyzer | None = None
 _incidents: IncidentTracker | None = None
+_evidence_vault: EvidenceVault | None = None
+
+
+def get_evidence_vault() -> EvidenceVault:
+    global _evidence_vault
+    if _evidence_vault is None:
+        _evidence_vault = EvidenceVault()
+    return _evidence_vault
 
 
 def get_ioc_checker() -> IOCChecker:
@@ -195,3 +214,168 @@ async def delete_incident(incident_id: str):
     """Delete an incident."""
     if not get_incident_tracker().delete(incident_id):
         raise HTTPException(status_code=404, detail="Incident not found")
+
+
+# ── Blue Team SAST / IaC / Secret Audit Endpoints ──────────────────
+
+
+class CodeAuditRequest(BaseModel):
+    path: str = Field(..., min_length=1, max_length=1024, description="Local directory path to audit")
+    run_external_tools: bool = Field(default=False, description="Also invoke installed trivy/gitleaks binaries")
+
+
+class EvidenceStoreRequest(BaseModel):
+    content: str = Field(..., min_length=1, max_length=500_000)
+    source: str = Field(..., min_length=1, max_length=200)
+    kind: str = Field(default="scan_output", max_length=100)
+    scan_id: str | None = None
+    metadata: dict = Field(default_factory=dict)
+
+
+class CriticRequest(BaseModel):
+    findings: list[dict] = Field(default_factory=list, max_length=500)
+
+
+@router.get("/sast/tools")
+async def list_sast_tools():
+    """List installed 3rd-party Blue Team SAST/SCA/Secret/IaC binaries."""
+    tools = get_available_sast_tools()
+    return {
+        "builtin": ["sentinel-python-taint", "sentinel-secret-scanner", "sentinel-iac-analyzer"],
+        "ecosystem_tools": tools,
+        "installed_count": sum(1 for ok in tools.values() if ok),
+    }
+
+
+@router.post("/sast/analyze")
+async def analyze_codebase(req: CodeAuditRequest):
+    """Run deterministic Python AST taint tracking, secret scanning, and IaC/Dockerfile auditing."""
+    try:
+        return run_blueteam_code_audit(req.path, run_external_tools=req.run_external_tools)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ── Tamper-Evident Evidence Vault Endpoints ────────────────────────
+
+
+@router.post("/evidence/store", status_code=status.HTTP_201_CREATED)
+async def store_evidence(req: EvidenceStoreRequest):
+    """Store an immutable SHA-256 content-addressed evidence artifact with secret redaction."""
+    rec = get_evidence_vault().store(
+        content=req.content,
+        source=req.source,
+        kind=req.kind,
+        scan_id=req.scan_id,
+        metadata=req.metadata,
+    )
+    return rec.to_dict()
+
+
+@router.get("/evidence")
+async def list_evidence(scan_id: str | None = None):
+    """List stored evidence artifacts."""
+    items = get_evidence_vault().list_all(scan_id=scan_id)
+    return {"evidence": [i.to_dict() for i in items], "total": len(items)}
+
+
+@router.get("/evidence/{evidence_id}/verify")
+async def verify_evidence(evidence_id: str):
+    """Cryptographically verify the SHA-256 integrity of a stored evidence artifact."""
+    result = get_evidence_vault().verify_integrity(evidence_id)
+    if not result.get("valid") and result.get("reason") == "Evidence record not found":
+        raise HTTPException(status_code=404, detail="Evidence record not found")
+    return result
+
+
+@router.get("/evidence/{evidence_id}/redacted")
+async def get_redacted_evidence(evidence_id: str):
+    """Read the secret-redacted copy of an evidence artifact."""
+    text = get_evidence_vault().read_redacted(evidence_id)
+    if text is None:
+        raise HTTPException(status_code=404, detail="Evidence record not found")
+    return {"evidence_id": evidence_id, "redacted_content": text}
+
+
+# ── Independent False-Positive Critic & Correlator ─────────────────
+
+
+@router.post("/findings/critic")
+async def run_finding_critic(req: CriticRequest):
+    """Deduplicate, cross-correlate, and score false-positive likelihood for findings."""
+    return evaluate_and_correlate_findings(req.findings)
+
+
+# ── SIEM (Sigma), WAF (ModSecurity), and Nginx Rule Generator ──────
+
+
+class RuleGenerateRequest(BaseModel):
+    findings: list[dict] = Field(default_factory=list, max_length=500)
+    target: str = Field(default="", max_length=500)
+
+
+class LogAnalyzeRequest(BaseModel):
+    log_text: str = Field(..., min_length=1, max_length=2_000_000)
+    brute_force_threshold: int = Field(default=10, ge=3, le=1000)
+    create_incidents: bool = Field(default=False)
+
+
+@router.post("/rules/generate")
+async def generate_rules(req: RuleGenerateRequest):
+    """Generate Sigma SIEM rules, ModSecurity WAF rules, and Nginx hardening snippets."""
+    return generate_defensive_rules(req.findings, target=req.target)
+
+
+# ── Active Access Log Threat Analyzer ──────────────────────────────
+
+
+@router.post("/logs/analyze")
+async def analyze_logs(req: LogAnalyzeRequest):
+    """Analyze Apache/Nginx or JSON access logs for active attacks and brute-force bursts."""
+    report = analyze_access_logs(req.log_text, brute_force_threshold=req.brute_force_threshold)
+    opened_incidents = 0
+    if req.create_incidents and report["alerts"]:
+        handoff = [
+            {
+                "title": a["title"],
+                "description": f"{a['recommendation']} Samples: {', '.join(a.get('sample_paths', []))}",
+                "severity": a["severity"],
+            }
+            for a in report["alerts"]
+        ]
+        opened = get_incident_tracker().open_from_findings(handoff, scan_id="log-analyzer", min_severity="high")
+        opened_incidents = len(opened)
+    report["incidents_opened"] = opened_incidents
+    return report
+
+
+# ── CISA KEV 2025/2026 & OWASP 2025 Threat Intelligence ────────────
+
+
+class KEVMatchRequest(BaseModel):
+    technologies: list[str] = Field(..., min_length=1, max_length=100)
+    include_live_feed: bool = Field(default=False)
+
+
+@router.get("/kev/advisories")
+async def list_kev_advisories(live: bool = False, limit: int = 30):
+    """Return 2025-2026 critical server KEV advisories (optionally synced with live CISA KEV feed)."""
+    live_items = await fetch_live_cisa_kev(limit=min(limit, 100)) if live else []
+    return {
+        "baseline_2025_2026": BUILTIN_KEV_ADVISORIES,
+        "live_cisa_kev": live_items,
+        "total": len(BUILTIN_KEV_ADVISORIES) + len(live_items),
+    }
+
+
+@router.post("/kev/match")
+async def match_kev(req: KEVMatchRequest):
+    """Passively match server banners or software inventory against 2025-2026 KEV advisories."""
+    live_items = await fetch_live_cisa_kev(limit=100) if req.include_live_feed else []
+    return match_technologies_against_kev(req.technologies, live_entries=live_items)
+
+
+@router.get("/standards/owasp-2025")
+async def get_owasp_2025_standards():
+    """Return OWASP Web Top 10:2025 and OWASP LLM/GenAI Top 10:2025 reference catalogs."""
+    return OWASP_2025_STANDARDS

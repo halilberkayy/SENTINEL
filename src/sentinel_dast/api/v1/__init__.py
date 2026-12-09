@@ -22,8 +22,9 @@ from sentinel_dast.api.schemas import (
 )
 from sentinel_dast.core.config import Config
 from sentinel_dast.core.database import ScanJob, UserModel, Vulnerability, get_db, get_db_manager
+from sentinel_dast.core.exceptions import LicenseError
 from sentinel_dast.core.scanner_engine import ScannerEngine
-from sentinel_dast.core.security import AuthenticationManager, Permission, Role, User
+from sentinel_dast.core.security import AuthenticationManager, Permission, Role, User, get_license_manager
 from sentinel_dast.core.security.secrets import get_secrets_manager
 from sentinel_dast.plugins.manager import PluginManager
 
@@ -218,6 +219,12 @@ async def create_scan(
         Use GET /scans/{scan_id} to check status and results.
     """
     user_id = request.state.user_id
+
+    # Enforce offensive licensing before scheduling active attack modules
+    try:
+        get_license_manager().require_offensive_license(scan_request.modules, target_url=str(scan_request.target_url))
+    except LicenseError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=exc.message) from exc
 
     # Create scan job
     scan_job = ScanJob(

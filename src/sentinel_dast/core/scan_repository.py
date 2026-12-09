@@ -3,8 +3,11 @@ Repository layer for scan results persistence.
 Provides database operations for scan jobs and vulnerabilities.
 """
 
+import json
 import logging
+import os
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -193,8 +196,52 @@ class InMemoryScanStore:
         self._scans.clear()
 
 
-# Global in-memory store for standalone mode
+class FileScanStore(InMemoryScanStore):
+    """
+    Persistent JSON-backed scan store for standalone web_app.py mode.
+    Survives server restarts while maintaining the same interface as InMemoryScanStore.
+    """
+
+    def __init__(self, path: str | Path | None = None):
+        super().__init__()
+        override = os.getenv("SENTINEL_SCANS_FILE")
+        self.path = Path(path) if path else Path(override or "output/scans.json")
+        self._load()
+
+    def _load(self) -> None:
+        if not self.path.is_file():
+            return
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                self._scans = raw
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.warning("Could not load scan history from %s: %s", self.path, exc)
+
+    def _persist(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = self.path.with_suffix(".tmp")
+        tmp_path.write_text(json.dumps(self._scans, indent=2, default=str), encoding="utf-8")
+        tmp_path.replace(self.path)
+
+    def save_scan(self, scan_id: str, data: dict[str, Any]) -> None:
+        super().save_scan(scan_id, data)
+        self._persist()
+
+    def delete_scan(self, scan_id: str) -> bool:
+        deleted = super().delete_scan(scan_id)
+        if deleted:
+            self._persist()
+        return deleted
+
+    def clear(self) -> None:
+        super().clear()
+        self._persist()
+
+
+# Global stores for standalone mode
 _memory_store: InMemoryScanStore | None = None
+_file_store: FileScanStore | None = None
 
 
 def get_memory_store() -> InMemoryScanStore:
@@ -203,3 +250,13 @@ def get_memory_store() -> InMemoryScanStore:
     if _memory_store is None:
         _memory_store = InMemoryScanStore()
     return _memory_store
+
+
+def get_persistent_scan_store(path: str | Path | None = None) -> FileScanStore:
+    """Get global file-backed persistent scan store."""
+    global _file_store
+    if path is not None:
+        return FileScanStore(path)
+    if _file_store is None:
+        _file_store = FileScanStore()
+    return _file_store

@@ -11,6 +11,7 @@ Each check produces a scored finding (pass/warn/fail) with remediation guidance.
 """
 
 import logging
+import re
 import socket
 import ssl
 from dataclasses import dataclass, field
@@ -178,6 +179,7 @@ class HardeningAnalyzer:
                 async with session.get(url, allow_redirects=True, ssl=False) as response:
                     headers = {k.lower(): v for k, v in response.headers.items()}
                     cookies = response.cookies
+                    html_body = await response.text(errors="ignore")
 
                     # 1. Security headers
                     report.checks.extend(self._check_security_headers(headers))
@@ -187,6 +189,17 @@ class HardeningAnalyzer:
 
                     # 3. Cookie security
                     report.checks.extend(self._check_cookies(cookies))
+
+                    # 4. Subresource Integrity (SRI) on external CDN assets
+                    report.checks.extend(self._check_sri(html_body, parsed.hostname or ""))
+
+                # 5. Active HTTP -> HTTPS redirect enforcement
+                if parsed.hostname:
+                    report.checks.extend(await self._check_https_redirect(session, parsed.hostname))
+
+                # 6. RFC 9116 security.txt disclosure policy
+                base_origin = f"{parsed.scheme}://{parsed.netloc}"
+                report.checks.extend(await self._check_security_txt(session, base_origin))
 
         except Exception as e:
             report.checks.append(
@@ -493,6 +506,42 @@ class HardeningAnalyzer:
                     )
                 )
 
+            # CAA (Certificate Authority Authorization)
+            try:
+                caa_answers = dns.resolver.resolve(hostname, "CAA")
+                if list(caa_answers):
+                    checks.append(
+                        HardeningCheck(
+                            category="dns",
+                            name="CAA Record",
+                            status="pass",
+                            description="CAA DNS record restricts which Certificate Authorities can issue certificates.",
+                            severity="info",
+                        )
+                    )
+                else:
+                    checks.append(
+                        HardeningCheck(
+                            category="dns",
+                            name="CAA Record",
+                            status="warn",
+                            description="No CAA record found.",
+                            remediation='Publish a DNS CAA record (e.g., 0 issue "letsencrypt.org") to restrict CA issuance.',
+                            severity="low",
+                        )
+                    )
+            except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
+                checks.append(
+                    HardeningCheck(
+                        category="dns",
+                        name="CAA Record",
+                        status="warn",
+                        description="No CAA record found.",
+                        remediation="Publish a DNS CAA record to prevent unauthorized TLS certificate issuance.",
+                        severity="low",
+                    )
+                )
+
         except ImportError:
             checks.append(
                 HardeningCheck(
@@ -514,6 +563,120 @@ class HardeningAnalyzer:
                 )
             )
         return checks
+
+    def _check_sri(self, html_body: str, target_host: str) -> list[HardeningCheck]:
+        """Inspect external <script> and <link rel='stylesheet'> tags for Subresource Integrity (SRI)."""
+        if not html_body:
+            return []
+        tag_re = re.compile(r"<(?:script|link)\b[^>]+>", re.IGNORECASE)
+        src_re = re.compile(r"""(?:src|href)\s*=\s*['"](https?://[^'"]+)['"]""", re.IGNORECASE)
+        missing_sri: list[str] = []
+        total_external = 0
+        for tag in tag_re.findall(html_body):
+            low_tag = tag.lower()
+            if low_tag.startswith("<link") and "stylesheet" not in low_tag:
+                continue
+            m = src_re.search(tag)
+            if not m:
+                continue
+            asset_url = m.group(1)
+            asset_host = (urlparse(asset_url).hostname or "").lower()
+            if asset_host and asset_host != target_host.lower():
+                total_external += 1
+                if "integrity=" not in low_tag:
+                    missing_sri.append(asset_url[:100])
+
+        if total_external == 0:
+            return []
+        if missing_sri:
+            return [
+                HardeningCheck(
+                    category="headers",
+                    name="Subresource Integrity (SRI)",
+                    status="warn",
+                    current_value=f"{len(missing_sri)}/{total_external} external assets missing integrity",
+                    expected="All external scripts/stylesheets include integrity='sha384-...'",
+                    description="External third-party scripts or stylesheets loaded without SRI can be tampered with if the CDN is compromised.",
+                    remediation="Add integrity='sha384-...' and crossorigin='anonymous' attributes to external script/link tags.",
+                    severity="medium",
+                    reference="https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity",
+                )
+            ]
+        return [
+            HardeningCheck(
+                category="headers",
+                name="Subresource Integrity (SRI)",
+                status="pass",
+                current_value=f"{total_external}/{total_external} external assets protected",
+                description="All external scripts and stylesheets include SRI integrity attributes.",
+                severity="info",
+            )
+        ]
+
+    async def _check_https_redirect(self, session: aiohttp.ClientSession, hostname: str) -> list[HardeningCheck]:
+        """Actively verify that plain HTTP redirects cleanly to HTTPS."""
+        try:
+            async with session.get(f"http://{hostname}/", allow_redirects=False) as resp:
+                loc = resp.headers.get("Location", "")
+                if resp.status in {301, 302, 307, 308} and loc.lower().startswith("https://"):
+                    return [
+                        HardeningCheck(
+                            category="tls",
+                            name="HTTP to HTTPS Redirect",
+                            status="pass",
+                            current_value=f"HTTP {resp.status} -> {loc[:120]}",
+                            expected="301/308 redirect to https://",
+                            description="Plaintext HTTP traffic is automatically upgraded to HTTPS.",
+                            severity="info",
+                        )
+                    ]
+                return [
+                    HardeningCheck(
+                        category="tls",
+                        name="HTTP to HTTPS Redirect",
+                        status="fail",
+                        current_value=f"HTTP {resp.status} (Location: {loc or 'none'})",
+                        expected="301/308 redirect to https://",
+                        description="Port 80 does not redirect clients to HTTPS.",
+                        remediation="Configure a permanent 301/308 redirect from http:// to https://.",
+                        severity="medium",
+                    )
+                ]
+        except Exception:
+            # Port 80 closed/unreachable is acceptable when HTTPS-only
+            return []
+
+    async def _check_security_txt(self, session: aiohttp.ClientSession, base_origin: str) -> list[HardeningCheck]:
+        """Check for RFC 9116 /.well-known/security.txt disclosure policy."""
+        try:
+            async with session.get(f"{base_origin}/.well-known/security.txt", allow_redirects=True, ssl=False) as resp:
+                if resp.status == 200:
+                    body = await resp.text(errors="ignore")
+                    if "contact:" in body.lower():
+                        return [
+                            HardeningCheck(
+                                category="headers",
+                                name="security.txt (RFC 9116)",
+                                status="pass",
+                                current_value="Present with Contact directive",
+                                description="Vulnerability disclosure policy published at /.well-known/security.txt.",
+                                severity="info",
+                            )
+                        ]
+                return [
+                    HardeningCheck(
+                        category="headers",
+                        name="security.txt (RFC 9116)",
+                        status="warn",
+                        current_value=f"HTTP {resp.status}",
+                        expected="Valid /.well-known/security.txt with Contact: and Expires:",
+                        description="No valid RFC 9116 security.txt found for responsible vulnerability disclosure.",
+                        remediation="Publish /.well-known/security.txt with Contact: and Expires: fields.",
+                        severity="low",
+                    )
+                ]
+        except Exception:
+            return []
 
     def _calculate_score(self, report: HardeningReport) -> None:
         """Calculate overall hardening score (0-100) and letter grade."""

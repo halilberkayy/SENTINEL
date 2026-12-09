@@ -115,8 +115,13 @@ async def run_verify(
     if not selected:
         raise AssessmentError("No modules selected.")
 
+    from sentinel_dast.core.exceptions import LicenseError
+
     engine = ScannerEngine(Config())
-    results = await engine.scan_target(target, selected)
+    try:
+        results = await engine.scan_target(target, selected)
+    except LicenseError as exc:
+        raise AssessmentError(exc.message, status_code=403) from exc
     findings = findings_from_module_results(results, target)
     added = store.add_findings(engagement_id, findings)
     store.set_phase(engagement_id, "verified")

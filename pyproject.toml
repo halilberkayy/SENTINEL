@@ -3,7 +3,7 @@ name = "sentinel-dast"
 version = "6.1.0"
 description = "Scope-locked web security scanner (DAST) for authorized testing: evidence-backed findings, SARIF output, GitHub Action."
 authors = ["Halil Berkay Şahin <halilberkaysahin@gmail.com>"]
-license = "MIT"
+license = "Proprietary"
 readme = "README.md"
 homepage = "https://github.com/halilberkayy/SENTINEL"
 repository = "https://github.com/halilberkayy/SENTINEL"
@@ -15,7 +15,7 @@ classifiers = [
     "Intended Audience :: Information Technology",
     "Operating System :: OS Independent",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
+    "License :: Other/Proprietary License",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -133,6 +133,8 @@ scanner-api = "sentinel_dast.api:start_server"
 sentinel-campaign = "sentinel_dast.cli.redteam:campaign"
 sentinel-redteam = "sentinel_dast.cli.redteam:redteam_scan"
 sentinel-payload = "sentinel_dast.cli.redteam:payload"
+sentinel-license = "sentinel_dast.cli.license_cli:license_cli"
+sentinel-playbook = "sentinel_dast.cli.playbook_cli:playbook_cli"
 
 [tool.black]
 line-length = 120

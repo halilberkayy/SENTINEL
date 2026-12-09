@@ -15,9 +15,16 @@ from ..modules.base_scanner import BaseScanner
 from ..reporting.templates import ReportTemplateManager
 from .chain_analyzer import ChainAnalyzer
 from .config import Config
-from .exceptions import ScannerException
+from .exceptions import LicenseError, ScannerException
 from .http_client import HTTPClient, detect_block_reason
 from .orchestration import extract_signals, plan_followups
+from .security.licensing import (
+    DEFENSIVE_MODULES,
+    LicenseManager,
+    get_license_manager,
+    get_module_tier,
+    is_offensive_module,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +95,10 @@ MODULE_REGISTRY: dict[str, tuple[str, str]] = {
     "protocol_scanner": ("sentinel_dast.modules.protocol_scanner", "ProtocolScanner"),
     "credential_scanner": ("sentinel_dast.modules.credential_scanner", "CredentialScanner"),
     "ldap_ad_scanner": ("sentinel_dast.modules.ldap_ad_scanner", "LDAPADScanner"),
+    "nuclei_scanner": ("sentinel_dast.modules.nuclei_scanner", "NucleiScanner"),
+    "ffuf_scanner": ("sentinel_dast.modules.ffuf_scanner", "FFufScanner"),
+    "active_posture_scanner": ("sentinel_dast.modules.active_posture_scanner", "ActivePostureScanner"),
+    "ai_surface_scanner": ("sentinel_dast.modules.ai_surface_scanner", "AISurfaceScanner"),
 }
 
 
@@ -118,9 +129,15 @@ class ScannerEngine:
     when selected for a scan, reducing startup time and memory usage.
     """
 
-    def __init__(self, config: Config, enable_dynamic_discovery: bool = False):
+    def __init__(
+        self,
+        config: Config,
+        enable_dynamic_discovery: bool = False,
+        license_manager: LicenseManager | None = None,
+    ):
         self.config = config
         self.http_client = HTTPClient(config.network)
+        self.license_manager = license_manager or get_license_manager()
         self.scope_domains: list[str] = []
         self.semaphore = asyncio.Semaphore(config.scanner.concurrent_requests)
         self.results: list[ScanResult] = []
@@ -223,6 +240,8 @@ class ScannerEngine:
                         "description": getattr(scanner, "description", "Security scanner module"),
                         "version": getattr(scanner, "version", "1.0.0"),
                         "capabilities": getattr(scanner, "capabilities", []),
+                        "tier": get_module_tier(module_id),
+                        "requires_license": is_offensive_module(module_id),
                     }
                 )
             except Exception as e:
@@ -233,6 +252,8 @@ class ScannerEngine:
                         "description": f"Module load error: {e}",
                         "version": "unknown",
                         "capabilities": [],
+                        "tier": get_module_tier(module_id),
+                        "requires_license": is_offensive_module(module_id),
                     }
                 )
         return sorted(module_list, key=lambda x: x["name"])
@@ -263,12 +284,22 @@ class ScannerEngine:
 
         self.http_client.bind_scope(url, self.scope_domains)
 
-        active_module_ids = module_names if module_names else list(MODULE_REGISTRY.keys())
+        if module_names:
+            active_module_ids = module_names
+        else:
+            # Default to all modules when licensed, or defensive-only modules when unlicensed.
+            if self.license_manager.get_status().get("licensed"):
+                active_module_ids = list(MODULE_REGISTRY.keys())
+            else:
+                active_module_ids = [mid for mid in MODULE_REGISTRY if mid in DEFENSIVE_MODULES]
 
         # Verify selected modules exist in registry
         for mid in active_module_ids:
             if mid not in MODULE_REGISTRY:
                 raise ScannerException(f"Unknown module requested: {mid}")
+
+        # Enforce offensive licensing before loading or executing any active attack module.
+        self.license_manager.require_offensive_license(active_module_ids, target_url=url)
 
         # Lazy-load only the selected modules
         load_start = time.monotonic()
@@ -356,16 +387,29 @@ class ScannerEngine:
                     followups = plan_followups(signals, ran, MODULE_REGISTRY)
                     if not followups:
                         break
-                    logger.info("Auto round %d: signals=%s -> %s", round_no + 1, sorted(signals), followups)
+                    # Filter out offensive follow-ups when no valid offensive license is active.
+                    allowed_followups: list[str] = []
                     for mid in followups:
+                        if is_offensive_module(mid):
+                            try:
+                                self.license_manager.require_offensive_license([mid], target_url=url)
+                                allowed_followups.append(mid)
+                            except LicenseError:
+                                logger.info("Skipping offensive auto-followup '%s' (no valid offensive license)", mid)
+                        else:
+                            allowed_followups.append(mid)
+                    ran.update(followups)
+                    if not allowed_followups:
+                        continue
+                    logger.info("Auto round %d: signals=%s -> %s", round_no + 1, sorted(signals), allowed_followups)
+                    for mid in allowed_followups:
                         if mid not in self._module_cache:
                             try:
                                 self._module_cache[mid] = self._instantiate_module(mid)
                             except Exception as e:
                                 logger.error("Failed to load triggered module %s: %s", mid, e)
-                    loadable = [m for m in followups if m in self._module_cache]
+                    loadable = [m for m in allowed_followups if m in self._module_cache]
                     await run_round(loadable)
-                    ran.update(followups)
 
             # --- POST-SCAN ANALYSIS: CHAINING ---
             if self.results:

@@ -2,8 +2,8 @@
 Scan state management for the SENTINEL web UI.
 """
 
-import asyncio
 import logging
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -25,9 +25,9 @@ class ScanManager:
         self.last_scan_results: dict[str, dict[str, Any]] = {}
 
         # Initialize persistent storage
-        from sentinel_dast.core.scan_repository import get_memory_store
+        from sentinel_dast.core.scan_repository import get_persistent_scan_store
 
-        self.store = get_memory_store()
+        self.store = get_persistent_scan_store()
 
     async def broadcast(self, data: dict[str, Any]) -> None:
         """Broadcast data to all connected WebSocket clients."""
@@ -51,7 +51,7 @@ class ScanManager:
             "modules": modules,
             "results": results,
             "vulnerability_count": sum(len(r.get("vulnerabilities", [])) for r in results),
-            "completed_at": asyncio.get_event_loop().time() if asyncio.get_event_loop().is_running() else 0,
+            "completed_at": datetime.now(UTC).isoformat(),
         }
         self.store.save_scan(scan_id, scan_data)
         self.last_scan_results[scan_id] = scan_data

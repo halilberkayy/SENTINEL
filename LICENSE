@@ -1,42 +1,70 @@
-MIT License
+SENTINEL DUAL-TIER SOURCE-AVAILABLE & COMMERCIAL LICENSE
+Copyright (c) 2024-2026 Halil Berkay Şahin. All Rights Reserved.
 
-Copyright (c) 2024-2026 Halil Berkay Şahin
+================================================================================
+1. LICENSING TIERS
+================================================================================
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+(A) DEFENSIVE & BLUE TEAM TIER (FREE / SOURCE-AVAILABLE)
+Permission is granted, free of charge, to use, inspect, and run the Defensive
+and Blue Team components of this Software (20 passive/posture scanner modules,
+Blue Team Workbench, SAST/IaC analyzer, Access Log Threat Analyzer, CISA KEV
+intelligence, SIEM/WAF Rule Generator, SHA-256 Evidence Vault, and Defensive
+Playbooks) for internal security defense, auditing systems you own, or
+educational research.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+(B) OFFENSIVE / ACTIVE ASSESSMENT TIER (COMMERCIAL / AUTHORIZED LICENSE ONLY)
+The Active / Offensive assessment modules (32 active testing modules, 3rd-party
+offensive toolchain wrappers including Nmap/Nuclei/FFuf/Gobuster/Nikto, and
+Licensed Pentest Playbooks) are STRICTLY PROPRIETARY and cryptographically
+gated via Ed25519 digital signatures (`SENTINEL-LIC-V1`).
+
+Use of the Offensive / Active tier requires a valid, unexpired, non-revoked
+Ed25519 license token explicitly issued by the Licensor (Halil Berkay Şahin)
+to a vetted, authorized cybersecurity professional or organization.
+
+================================================================================
+2. RESTRICTIONS
+================================================================================
+
+You may NOT:
+- Bypass, patch, disable, reverse-engineer, or circumvent the Ed25519 license
+  verification engine (`sentinel_dast.core.security.licensing`) or scope-lock
+  enforcement controls.
+- Share, sublicense, resell, or redistribute an issued license token (`*.lic`)
+  to unauthorized third parties.
+- Re-brand, repackage, or sell this Software or any derivative thereof as a
+  competing commercial product or hosted SaaS without prior written consent
+  from the Licensor.
+
+================================================================================
+3. MANDATORY LEGAL & ETHICAL AUTHORIZATION NOTICE
+================================================================================
+
+THIS SOFTWARE IS DESIGNED EXCLUSIVELY FOR AUTHORIZED SECURITY ASSESSMENTS AND
+DEFENSIVE OPERATIONS.
+
+Authorized Use ONLY:
+- Systems and networks you explicitly own.
+- Penetration testing engagements governed by a signed Statement of Work (SoW)
+  and Rules of Engagement (RoE).
+- Active bug bounty programs strictly within their published in-scope domains.
+
+Strictly Prohibited Use:
+- Scanning, probing, or testing any host, network, or application without prior
+  explicit written authorization.
+- Any unlawful, malicious, disruptive, or unauthorized computer access activity
+  in violation of local or international cybercrime statutes (including CFAA,
+  TCK 243/244, Computer Misuse Act, and GDPR/KVKK).
+
+================================================================================
+4. DISCLAIMER OF WARRANTY & LIMITATION OF LIABILITY
+================================================================================
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
----
-
-IMPORTANT NOTICE FOR SECURITY TOOLS
-
-This software is designed for authorized security testing and educational
-purposes only. Users must comply with all applicable laws and regulations.
-
-Authorized Use:
-- Penetration testing with written authorization
-- Security research on owned systems
-- Bug bounty programs within defined scope
-- Educational and academic purposes
-
-Prohibited Use:
-- Unauthorized access to systems or networks
-- Malicious or illegal activities
-- Violation of computer fraud and abuse laws
-
-Users are solely responsible for ensuring their use of this software complies
-with all applicable laws. The author disclaims all liability for misuse.
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHOR OR COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER
+LIABILITY ARISING FROM THE USE OR MISUSE OF THIS SOFTWARE. THE OPERATOR BEARS
+SOLE LEGAL RESPONSIBILITY FOR OBTAINING AND VERIFYING AUTHORIZATION BEFORE
+RUNNING ANY ASSESSMENT.

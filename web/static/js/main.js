@@ -78,22 +78,98 @@ document.addEventListener('DOMContentLoaded', () => {
         if (el) el.textContent = `${h}:${m}:${s}`;
     }, 1000);
 
-    // ── Navigation ──────────────────────────────────
+    // ── Navigation & Breadcrumb ─────────────────────
+    function navigateToView(target, subtabId = null) {
+        const link = document.querySelector(`.nav-item[data-target="${target}"]`);
+        document.querySelectorAll('.nav-item').forEach(l => l.classList.remove('active'));
+        document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+        if (link) {
+            link.classList.add('active');
+            const crumb = document.getElementById('topbar-crumb');
+            if (crumb) crumb.textContent = link.dataset.label || link.textContent.trim();
+        }
+        const view = document.getElementById(target);
+        if (view) view.classList.add('active');
+
+        if (target === 'overview-view') loadOverview();
+        if (target === 'playbooks-view') loadPlaybooks();
+        if (target === 'history-view') { loadScanHistory(); populateDiffSelectors(); }
+        if (target === 'engagements-view') loadEngagements();
+        if (target === 'mitre-view') loadMitreMatrix();
+        if (target === 'payloads-view') { renderPayloads('all'); initPayloadCategories(); }
+        if (target === 'templates-view') loadTemplates();
+        if (target === 'settings-view') { loadSettings(); loadLicenseStatus(); }
+        if (target === 'blueteam-view') {
+            loadIncidents();
+            loadEvidenceVault();
+            if (subtabId) switchBlueTeamSubtab(subtabId);
+        }
+    }
+
     document.querySelectorAll('.nav-item').forEach(link => {
         link.addEventListener('click', (e) => {
             const target = link.dataset.target;
             if (!target) return;
             e.preventDefault();
-            document.querySelectorAll('.nav-item').forEach(l => l.classList.remove('active'));
-            document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
-            link.classList.add('active');
-            const view = document.getElementById(target);
-            if (view) view.classList.add('active');
+            navigateToView(target);
+        });
+    });
 
-            if (target === 'history-view') loadScanHistory();
-            if (target === 'payloads-view') { renderPayloads('all'); initPayloadCategories(); }
-            if (target === 'templates-view') loadTemplates();
-            if (target === 'settings-view') loadSettings();
+    document.querySelectorAll('[data-jump]').forEach(btn => {
+        btn.addEventListener('click', () => navigateToView(btn.dataset.jump));
+    });
+
+    // ── Theme Toggle (Dark / Light) ─────────────────
+    const savedTheme = localStorage.getItem('sentinel_theme');
+    if (savedTheme === 'light') document.documentElement.setAttribute('data-theme', 'light');
+    document.getElementById('theme-toggle-btn')?.addEventListener('click', () => {
+        const next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+        if (next === 'light') document.documentElement.setAttribute('data-theme', 'light');
+        else document.documentElement.removeAttribute('data-theme');
+        localStorage.setItem('sentinel_theme', next);
+    });
+
+    // ── Module Search, Tier Filter & Presets ────────
+    let activeTierFilter = 'all';
+    function applyModuleFilters() {
+        const q = (document.getElementById('module-search')?.value || '').trim().toLowerCase();
+        document.querySelectorAll('.mod-unit').forEach(u => {
+            const id = (u.dataset.id || '').toLowerCase();
+            const name = (u.querySelector('.mod-name')?.textContent || '').toLowerCase();
+            const tier = u.dataset.tier || 'defensive';
+            const matchText = !q || id.includes(q) || name.includes(q);
+            const matchTier = activeTierFilter === 'all' || tier === activeTierFilter;
+            u.style.display = (matchText && matchTier) ? '' : 'none';
+        });
+    }
+    document.getElementById('module-search')?.addEventListener('input', applyModuleFilters);
+    document.querySelectorAll('[data-tier-filter]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('[data-tier-filter]').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            activeTierFilter = btn.dataset.tierFilter || 'all';
+            applyModuleFilters();
+        });
+    });
+
+    const PRESET_PROFILES = {
+        bounty: ['recon_scanner', 'headers_scanner', 'cors_scanner', 'misconfig', 'security_txt_scanner', 'robots_scanner', 'js_secrets_scanner', 'open_redirect', 'jwt_scanner', 'graphql_scanner'],
+        recon: ['recon_scanner', 'subdomain_scanner', 'robots_scanner', 'security_txt_scanner', 'js_secrets_scanner', 'waf_detector', 'headers_scanner'],
+        config: ['headers_scanner', 'misconfig', 'cors_scanner', 'csrf_scanner', 'security_txt_scanner', 'robots_scanner', 'cloud_scanner'],
+    };
+    document.querySelectorAll('[data-preset]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const set = new Set(PRESET_PROFILES[btn.dataset.preset] || []);
+            selectedModules.clear();
+            document.querySelectorAll('.mod-unit').forEach(u => {
+                if (set.has(u.dataset.id) && u.dataset.locked !== 'true') {
+                    selectedModules.add(u.dataset.id);
+                    u.classList.add('active');
+                } else {
+                    u.classList.remove('active');
+                }
+            });
+            showToast(`Selected ${selectedModules.size} modules (${btn.textContent.trim()}).`, 'Preset', 'info', 3000);
         });
     });
 
@@ -111,17 +187,37 @@ document.addEventListener('DOMContentLoaded', () => {
 
             modules.forEach(mod => {
                 const unit = document.createElement('div');
-                const on = mod.recommended === true;
-                unit.className = on ? 'mod-unit active' : 'mod-unit';
+                const locked = mod.locked === true;
+                const on = mod.recommended === true && !locked;
+                unit.className = on ? 'mod-unit active' : (locked ? 'mod-unit locked' : 'mod-unit');
                 unit.dataset.id = mod.id;
+                unit.dataset.tier = mod.tier || 'defensive';
+                unit.dataset.locked = locked ? 'true' : 'false';
+                if (locked) unit.style.opacity = '0.6';
                 if (on) selectedModules.add(mod.id);
+
+                const tierBadge = mod.requires_license
+                    ? (locked
+                        ? '<span style="margin-left:auto;font-size:10px;opacity:0.85" title="Offensive license required"><i class="fa-solid fa-lock"></i> PRO</span>'
+                        : '<span style="margin-left:auto;font-size:10px;color:var(--green)" title="Offensive license active"><i class="fa-solid fa-unlock"></i> PRO</span>')
+                    : '';
 
                 unit.innerHTML = `
                     <div class="mod-check"></div>
-                    <div class="mod-name">${mod.name}</div>
+                    <div class="mod-name">${escapeHtml(mod.name)}</div>
+                    ${tierBadge}
                 `;
 
                 unit.onclick = () => {
+                    if (unit.dataset.locked === 'true') {
+                        showToast(
+                            'Active/offensive modules require an authorized license. Activate your license in Settings (Defensive & Blue Team modules are free).',
+                            'License Required',
+                            'warning',
+                            6000
+                        );
+                        return;
+                    }
                     if (selectedModules.has(mod.id)) {
                         selectedModules.delete(mod.id);
                         unit.classList.remove('active');
@@ -140,6 +236,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     document.getElementById('select-all').onclick = () => {
         document.querySelectorAll('.mod-unit').forEach(u => {
+            if (u.dataset.locked === 'true') return;
             selectedModules.add(u.dataset.id);
             u.classList.add('active');
         });
@@ -216,6 +313,8 @@ document.addEventListener('DOMContentLoaded', () => {
             activeModEl.textContent = 'Failed';
         } else if (data.type === 'ai_report') {
             handleAIReport(data);
+        } else if (data.type && data.type.startsWith('playbook_')) {
+            handlePlaybookEvent(data);
         }
     }
 
@@ -295,6 +394,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 body: JSON.stringify({ url, modules: Array.from(selectedModules), auto })
             });
             const data = await response.json();
+            if (!response.ok) {
+                const errMsg = data.detail || 'Scan rejected by server.';
+                log('Error', errMsg, 'error');
+                activeModEl.textContent = response.status === 403 ? 'License Required' : 'Error';
+                showToast(errMsg, response.status === 403 ? 'Offensive License Required' : 'Error', 'error', 8000);
+                return;
+            }
             currentScanId = data.scan_id;
             log('Scan', `Started scanning ${url}`, 'success');
         } catch (err) {
@@ -575,33 +681,78 @@ document.addEventListener('DOMContentLoaded', () => {
         loadScanHistory();
     });
 
-    // ── Payloads ────────────────────────────────────
+    // ── Payloads Reference & Codec Workbench ────────
     const payloadModal = document.getElementById('payload-modal');
     let currentPayload = null;
+    let cachedPayloads = [];
+    let activePayloadCategory = 'all';
 
-    async function renderPayloads(category) {
+    function paintPayloadRows(list) {
         const tbody = document.getElementById('payload-table-body');
         if (!tbody) return;
-        tbody.innerHTML = '<tr><td colspan="4" class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i> Loading...</td></tr>';
+        const q = (document.getElementById('payload-search')?.value || '').trim().toLowerCase();
+        const riskF = (document.getElementById('payload-risk-filter')?.value || 'all').toLowerCase();
+
+        const filtered = list.filter(p => {
+            const catOk = activePayloadCategory === 'all' || String(p.category || '').toLowerCase() === activePayloadCategory.toLowerCase();
+            const riskOk = riskF === 'all' || String(p.risk || '').toLowerCase() === riskF;
+            const hay = `${p.id || ''} ${p.name || ''} ${p.category || ''} ${(p.target_parameters || []).join(' ')}`.toLowerCase();
+            return catOk && riskOk && (!q || hay.includes(q));
+        });
+
+        const el = (id) => document.getElementById(id);
+        if (el('pl-kpi-total')) el('pl-kpi-total').textContent = String(cachedPayloads.length);
+        if (el('pl-kpi-cats')) el('pl-kpi-cats').textContent = String(new Set(cachedPayloads.map(p => p.category)).size);
+        if (el('pl-kpi-high')) el('pl-kpi-high').textContent = String(cachedPayloads.filter(p => ['critical', 'high'].includes(String(p.risk || '').toLowerCase())).length);
+        if (el('pl-kpi-shown')) el('pl-kpi-shown').textContent = String(filtered.length);
+
+        tbody.innerHTML = '';
+        if (!filtered.length) {
+            tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No reference entries match the current filter.</td></tr>';
+            return;
+        }
+        filtered.forEach(p => {
+            const tr = document.createElement('tr');
+            const riskClass = String(p.risk || 'medium').toLowerCase();
+            const params = (p.target_parameters || []).slice(0, 4).join(', ') || '—';
+            tr.innerHTML = `
+                <td class="mono-text" style="font-size:11px;color:var(--text-3)">${escapeHtml(p.id)}</td>
+                <td style="font-weight:500">${escapeHtml(p.name)}</td>
+                <td><span class="status-pill">${escapeHtml(p.category || '—')}</span></td>
+                <td><span class="badge badge-${riskClass}">${escapeHtml(p.risk || '—')}</span></td>
+                <td class="mono-text" style="font-size:11px;color:var(--text-2)">${escapeHtml(params)}</td>
+                <td class="row-inline">
+                    <button class="pill-btn copy-row-btn" type="button">Copy</button>
+                    <button class="pill-btn guide-btn" type="button">Inspect</button>
+                    <button class="pill-btn waf-row-btn" type="button">WAF Rule</button>
+                </td>
+            `;
+            tr.querySelector('.copy-row-btn').onclick = () => {
+                navigator.clipboard.writeText(p.payload || '');
+                showToast(`Copied vector ${p.id}.`, 'Reference', 'success', 2000);
+            };
+            tr.querySelector('.guide-btn').onclick = () => showPayloadDetails(p.id);
+            tr.querySelector('.waf-row-btn').onclick = () => {
+                navigateToView('blueteam-view', 'bt-rules');
+                generateAndShowRules([{ title: p.name, category: p.category, type: p.category }], 'web-application');
+            };
+            tbody.appendChild(tr);
+        });
+    }
+
+    async function renderPayloads(category = 'all') {
+        activePayloadCategory = category || 'all';
+        const tbody = document.getElementById('payload-table-body');
+        if (!tbody) return;
         try {
-            const url = category === 'all' ? '/api/payloads' : `/api/payloads?category=${category}`;
-            const res = await fetch(url);
-            const payloads = await res.json();
-            tbody.innerHTML = '';
-            if (payloads.length === 0) { tbody.innerHTML = '<tr><td colspan="4" class="empty-state">No payloads found</td></tr>'; return; }
-            payloads.forEach(p => {
-                const tr = document.createElement('tr');
-                const riskClass = (p.risk || 'medium').toLowerCase();
-                tr.innerHTML = `
-                    <td style="font-family:var(--mono);font-size:11px;color:var(--text-3)">${p.id}</td>
-                    <td style="font-weight:500">${p.name}</td>
-                    <td><span class="badge badge-${riskClass}">${p.risk || '—'}</span></td>
-                    <td><button class="btn-ghost guide-btn" data-id="${p.id}">Details</button></td>
-                `;
-                tr.querySelector('.guide-btn').onclick = () => showPayloadDetails(p.id);
-                tbody.appendChild(tr);
-            });
-        } catch (err) { tbody.innerHTML = '<tr><td colspan="4" class="empty-state" style="color:var(--red)">Failed to load</td></tr>'; }
+            if (!cachedPayloads.length) {
+                const res = await fetch('/api/payloads');
+                cachedPayloads = await res.json();
+            }
+            paintPayloadRows(cachedPayloads);
+        } catch (_) {
+            tbody.innerHTML = '<tr><td colspan="6" class="empty-state" style="color:var(--red)">Failed to load reference library.</td></tr>';
+        }
     }
 
     function initPayloadCategories() {
@@ -614,6 +765,57 @@ document.addEventListener('DOMContentLoaded', () => {
             };
         });
     }
+
+    document.getElementById('payload-search')?.addEventListener('input', () => paintPayloadRows(cachedPayloads));
+    document.getElementById('payload-risk-filter')?.addEventListener('change', () => paintPayloadRows(cachedPayloads));
+
+    document.getElementById('pl-url-suggest-btn')?.addEventListener('click', async () => {
+        const urlVal = document.getElementById('pl-url-suggest-input')?.value.trim();
+        if (!urlVal) return showToast('Enter a URL with query parameters to match.', 'URL Matcher', 'warning');
+        try {
+            const res = await fetch(`/api/payloads/suggest?url=${encodeURIComponent(urlVal)}`);
+            const data = await res.json();
+            activePayloadCategory = 'all';
+            paintPayloadRows(data.suggestions || []);
+            showToast(`Matched ${data.count || 0} reference entries for URL parameters.`, 'URL Matcher', data.count ? 'info' : 'warning');
+        } catch (_) {}
+    });
+
+    document.getElementById('pl-url-reset-btn')?.addEventListener('click', () => {
+        const inp = document.getElementById('pl-url-suggest-input');
+        if (inp) inp.value = '';
+        activePayloadCategory = 'all';
+        paintPayloadRows(cachedPayloads);
+    });
+
+    // Encoding / Decoding Workbench
+    document.querySelectorAll('[data-codec]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const raw = document.getElementById('codec-input')?.value || '';
+            const out = document.getElementById('codec-output');
+            if (!out) return;
+            try {
+                const op = btn.dataset.codec;
+                if (op === 'url-enc') out.value = encodeURIComponent(raw);
+                else if (op === 'url-dec') out.value = decodeURIComponent(raw);
+                else if (op === 'b64-enc') out.value = btoa(unescape(encodeURIComponent(raw)));
+                else if (op === 'b64-dec') out.value = decodeURIComponent(escape(atob(raw.trim())));
+                else if (op === 'html-enc') out.value = escapeHtml(raw);
+                else if (op === 'html-dec') {
+                    const div = document.createElement('div');
+                    div.innerHTML = raw;
+                    out.value = div.textContent || '';
+                }
+            } catch (err) {
+                out.value = `Transform error: ${err.message}`;
+            }
+        });
+    });
+
+    document.getElementById('codec-copy-btn')?.addEventListener('click', () => {
+        const val = document.getElementById('codec-output')?.value || '';
+        if (val) { navigator.clipboard.writeText(val); showToast('Output copied.', 'Codec', 'success', 2000); }
+    });
 
     async function showPayloadDetails(pid) {
         try {
@@ -635,6 +837,12 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('close-payload-modal')?.addEventListener('click', () => payloadModal?.classList.add('hidden'));
     document.getElementById('pm-copy-btn')?.addEventListener('click', () => {
         if (currentPayload) { navigator.clipboard.writeText(currentPayload.Payload); showToast('Copied.', 'Success', 'success', 2000); }
+    });
+    document.getElementById('pm-waf-btn')?.addEventListener('click', () => {
+        if (!currentPayload) return;
+        payloadModal?.classList.add('hidden');
+        navigateToView('blueteam-view', 'bt-rules');
+        generateAndShowRules([{ title: currentPayload.Title, description: currentPayload['Execution Guide'] }], 'web-application');
     });
     payloadModal?.addEventListener('click', (e) => { if (e.target.classList.contains('modal-backdrop')) payloadModal.classList.add('hidden'); });
 
@@ -910,7 +1118,771 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (_) { showToast('Failed to update status.', 'Error', 'error'); }
     };
 
+    // ── Offensive License Management ────────────────
+    async function loadLicenseStatus() {
+        try {
+            const res = await fetch('/api/license/status');
+            const st = await res.json();
+            const headerBadge = document.getElementById('license-header-badge');
+            const statusBadge = document.getElementById('license-status-badge');
+            const details = document.getElementById('license-details');
+
+            if (st.licensed) {
+                const label = `Offensive Licensed · ${st.holder_name || 'Authorized'}`;
+                if (headerBadge) { headerBadge.textContent = label; headerBadge.style.color = 'var(--green)'; }
+                if (statusBadge) { statusBadge.textContent = `ACTIVE (${st.days_remaining}d left)`; statusBadge.style.color = 'var(--green)'; }
+                if (details) {
+                    const scope = st.allowed_domains?.length ? st.allowed_domains.join(', ') : 'Any authorized engagement scope';
+                    details.innerHTML = `<strong>Licensed to:</strong> ${escapeHtml(st.holder_name)} (${escapeHtml(st.holder_email)}) · <strong>Org:</strong> ${escapeHtml(st.organization)} · <strong>ID:</strong> <code>${escapeHtml(st.license_id)}</code> · <strong>Scope:</strong> ${escapeHtml(scope)}`;
+                }
+            } else {
+                if (headerBadge) { headerBadge.textContent = 'Defensive Mode (Offensive Locked)'; headerBadge.style.color = 'var(--yellow)'; }
+                if (statusBadge) { statusBadge.textContent = 'DEFENSIVE ONLY'; statusBadge.style.color = 'var(--yellow)'; }
+                if (details) {
+                    details.innerHTML = `${escapeHtml(st.reason || 'No active offensive license.')} Defensive &amp; Blue Team modules remain fully available.`;
+                }
+            }
+        } catch (_) {}
+    }
+
+    document.getElementById('activate-license-btn')?.addEventListener('click', async () => {
+        const input = document.getElementById('license-token-input');
+        const token = input?.value.trim();
+        if (!token) return showToast('Paste a SENTINEL-LIC-V1 license token first.', 'License', 'warning');
+        try {
+            const res = await fetch('/api/license/activate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ token })
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                showToast(data.detail || 'License activation failed.', 'License Error', 'error', 7000);
+                return;
+            }
+            if (input) input.value = '';
+            showToast(`Offensive license activated for ${data.license?.holder_name || 'authorized user'}.`, 'License Active', 'success');
+            selectedModules.clear();
+            await loadLicenseStatus();
+            await initializeMatrix();
+        } catch (_) {
+            showToast('Failed to contact license endpoint.', 'Error', 'error');
+        }
+    });
+
+    document.getElementById('deactivate-license-btn')?.addEventListener('click', async () => {
+        try {
+            await fetch('/api/license/deactivate', { method: 'POST' });
+            showToast('Offensive license deactivated. Returned to defensive-only mode.', 'License', 'info');
+            selectedModules.clear();
+            await loadLicenseStatus();
+            await initializeMatrix();
+        } catch (_) {}
+    });
+
+    // ── Blue Team SAST / IaC Code Audit ─────────────
+    document.getElementById('sast-run-btn')?.addEventListener('click', async () => {
+        const pathInput = document.getElementById('sast-path');
+        const outDiv = document.getElementById('sast-results');
+        const targetPath = pathInput?.value.trim();
+        if (!targetPath) return showToast('Enter a local project directory path to audit.', 'SAST Audit', 'warning');
+        if (outDiv) {
+            outDiv.style.display = 'block';
+            outDiv.innerHTML = '<div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i> Running AST taint, secrets &amp; IaC audit...</div>';
+        }
+        try {
+            const res = await fetch('/api/v1/blueteam/sast/analyze', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ path: targetPath, run_external_tools: true })
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                if (outDiv) outDiv.innerHTML = `<div class="empty-state" style="color:var(--red)">${escapeHtml(data.detail || 'Audit failed')}</div>`;
+                return;
+            }
+            const counts = data.severity_counts || {};
+            const findingsHtml = (data.findings || []).slice(0, 50).map(f => `
+                <div class="finding-card ${escapeHtml(f.severity)}" style="margin-bottom:8px">
+                    <div class="finding-header">
+                        <div class="finding-title">${escapeHtml(f.title)}</div>
+                        <div class="finding-meta">
+                            <span class="badge badge-${escapeHtml(f.severity)}">${escapeHtml(f.severity)}</span>
+                            <span class="badge" style="background:var(--bg-3)">${escapeHtml(f.cwe_id)}</span>
+                            <span class="badge" style="background:var(--bg-3)">${escapeHtml(f.tool)}</span>
+                        </div>
+                    </div>
+                    <div class="finding-desc">${escapeHtml(f.file_path)}:${f.line} — ${escapeHtml(f.description)}</div>
+                </div>
+            `).join('') || '<div class="empty-state" style="color:var(--green)">No static vulnerabilities found.</div>';
+
+            if (outDiv) {
+                outDiv.innerHTML = `
+                    <div style="font-size:12px;color:var(--text-2);margin-bottom:10px">
+                        <strong>Total:</strong> ${data.total_findings} ·
+                        Critical: ${counts.critical || 0} · High: ${counts.high || 0} · Medium: ${counts.medium || 0} · Low: ${counts.low || 0} ·
+                        <strong>Tools:</strong> ${escapeHtml((data.tools_executed || []).join(', '))}
+                    </div>
+                    ${findingsHtml}
+                `;
+            }
+        } catch (_) {
+            if (outDiv) outDiv.innerHTML = '<div class="empty-state" style="color:var(--red)">Failed to run SAST audit.</div>';
+        }
+    });
+
+    // ── Blue Team Access Log Threat Analyzer ────────
+    document.getElementById('log-analyze-btn')?.addEventListener('click', async () => {
+        const input = document.getElementById('log-analyze-input');
+        const outDiv = document.getElementById('log-analyze-results');
+        const logText = input?.value.trim();
+        if (!logText) return showToast('Paste web server access logs to analyze.', 'Log Analyzer', 'warning');
+        if (outDiv) {
+            outDiv.style.display = 'block';
+            outDiv.innerHTML = '<div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i> Analyzing logs...</div>';
+        }
+        try {
+            const res = await fetch('/api/v1/blueteam/logs/analyze', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ log_text: logText, create_incidents: true })
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                if (outDiv) outDiv.innerHTML = `<div class="empty-state" style="color:var(--red)">${escapeHtml(data.detail || 'Log analysis failed')}</div>`;
+                return;
+            }
+            const alertsHtml = (data.alerts || []).map(a => `
+                <div class="finding-card ${escapeHtml(a.severity)}" style="margin-bottom:8px">
+                    <div class="finding-header">
+                        <div class="finding-title">${escapeHtml(a.title)}</div>
+                        <div class="finding-meta">
+                            <span class="badge badge-${escapeHtml(a.severity)}">${escapeHtml(a.severity)}</span>
+                            <span class="badge" style="background:var(--bg-3)">${escapeHtml(a.mitre_id)}</span>
+                            <span class="badge" style="background:var(--bg-3)">${a.count}x</span>
+                        </div>
+                    </div>
+                    <div class="finding-desc">${escapeHtml(a.recommendation)}</div>
+                </div>
+            `).join('') || '<div class="empty-state" style="color:var(--green)">No attack signatures or brute-force bursts detected.</div>';
+
+            const blockBlock = data.mitigation_commands?.ufw_block
+                ? `<details style="margin-top:8px"><summary style="font-size:12px;cursor:pointer;color:var(--accent)">Firewall / Nginx Mitigation Commands</summary><pre style="margin-top:6px;padding:10px;background:var(--bg-1);border-radius:6px;font-size:11px;overflow:auto">${escapeHtml(data.mitigation_commands.ufw_block + '\n\n# Nginx:\n' + data.mitigation_commands.nginx_deny)}</pre></details>`
+                : '';
+
+            if (outDiv) {
+                outDiv.innerHTML = `
+                    <div style="font-size:12px;color:var(--text-2);margin-bottom:10px">
+                        <strong>Parsed:</strong> ${data.lines_parsed} lines · <strong>Unique IPs:</strong> ${data.unique_ips} ·
+                        <strong>Alerts:</strong> ${data.alert_count} · <strong>Incidents Opened:</strong> ${data.incidents_opened || 0}
+                    </div>
+                    ${alertsHtml}
+                    ${blockBlock}
+                `;
+            }
+            if (data.incidents_opened > 0) loadIncidents();
+        } catch (_) {
+            if (outDiv) outDiv.innerHTML = '<div class="empty-state" style="color:var(--red)">Failed to analyze logs.</div>';
+        }
+    });
+
+    // ── Blue Team Sub-Tabs ──────────────────────────
+    function switchBlueTeamSubtab(subtabId) {
+        document.querySelectorAll('.subtab-btn').forEach(b => b.classList.toggle('active', b.dataset.subtab === subtabId));
+        document.querySelectorAll('.subtab-panel').forEach(p => p.classList.toggle('active', p.id === subtabId));
+        if (subtabId === 'bt-vault') loadEvidenceVault();
+        if (subtabId === 'bt-incidents') loadIncidents();
+    }
+    document.querySelectorAll('.subtab-btn').forEach(btn => {
+        btn.addEventListener('click', () => switchBlueTeamSubtab(btn.dataset.subtab));
+    });
+
+    // ── SOC Overview Loader ─────────────────────────
+    async function loadOverview() {
+        try {
+            const [histRes, incRes, evRes, licRes] = await Promise.all([
+                fetch('/api/scans/history?limit=10').then(r => r.json()).catch(() => ({ scans: [] })),
+                fetch('/api/v1/blueteam/incidents/stats').then(r => r.json()).catch(() => ({})),
+                fetch('/api/v1/blueteam/evidence').then(r => r.json()).catch(() => ({ total: 0 })),
+                fetch('/api/license/status').then(r => r.json()).catch(() => ({ licensed: false })),
+            ]);
+            const scans = histRes.scans || [];
+            const kpiScans = document.getElementById('kpi-scans');
+            if (kpiScans) kpiScans.textContent = String(scans.length);
+            const kpiInc = document.getElementById('kpi-incidents');
+            if (kpiInc) kpiInc.textContent = String(incRes.open ?? incRes.total ?? 0);
+            const kpiEv = document.getElementById('kpi-evidence');
+            if (kpiEv) kpiEv.textContent = String(evRes.total ?? 0);
+            const kpiLic = document.getElementById('kpi-license');
+            const kpiLicSub = document.getElementById('kpi-license-sub');
+            if (kpiLic) {
+                kpiLic.textContent = licRes.licensed ? String(licRes.tier || 'OFFENSIVE').toUpperCase() : 'DEFENSIVE';
+                kpiLic.style.color = licRes.licensed ? 'var(--green)' : 'var(--yellow)';
+            }
+            if (kpiLicSub) {
+                kpiLicSub.textContent = licRes.licensed ? `${licRes.holder_name || 'Authorized'} · ${licRes.days_remaining}d left` : 'Offensive modules locked';
+            }
+
+            const tbody = document.getElementById('overview-recent-scans');
+            if (tbody) {
+                if (!scans.length) {
+                    tbody.innerHTML = '<tr><td colspan="5" class="empty-state">No assessments recorded yet.</td></tr>';
+                } else {
+                    tbody.innerHTML = scans.slice(0, 8).map(s => `
+                        <tr>
+                            <td class="mono-text">${escapeHtml(s.scan_id || '')}</td>
+                            <td class="mono-text">${escapeHtml(s.url || '')}</td>
+                            <td><span class="badge">${s.vulnerability_count ?? 0}</span></td>
+                            <td class="mono-text">${escapeHtml(String(s.completed_at || s.saved_at || '').slice(0, 19).replace('T', ' '))}</td>
+                            <td class="row-inline">
+                                <a class="pill-btn" href="/api/scans/${encodeURIComponent(s.scan_id)}/export?format=json">JSON</a>
+                                <a class="pill-btn" href="/api/scans/${encodeURIComponent(s.scan_id)}/export?format=sarif">SARIF</a>
+                                <a class="pill-btn" href="/api/scans/${encodeURIComponent(s.scan_id)}/export?format=html">HTML</a>
+                            </td>
+                        </tr>
+                    `).join('');
+                }
+            }
+        } catch (_) {}
+    }
+
+    // ── SIEM / WAF / Nginx Rule Generator ───────────
+    async function generateAndShowRules(findings, target = '') {
+        try {
+            const res = await fetch('/api/v1/blueteam/rules/generate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ findings, target })
+            });
+            const data = await res.json();
+            const out = document.getElementById('bt-rules-output');
+            if (out) out.classList.remove('hidden');
+            const sigmaEl = document.getElementById('rules-sigma-out');
+            const modsecEl = document.getElementById('rules-modsec-out');
+            const nginxEl = document.getElementById('rules-nginx-out');
+            if (sigmaEl) sigmaEl.textContent = (data.sigma_rules || []).map(r => r.yaml).join('\n---\n') || '# No category-specific Sigma rules generated.';
+            if (modsecEl) modsecEl.textContent = data.modsecurity_rules || '# No category-specific ModSecurity rules generated.';
+            if (nginxEl) nginxEl.textContent = data.nginx_hardening || '';
+        } catch (_) {
+            showToast('Failed to generate defensive rules.', 'Error', 'error');
+        }
+    }
+
+    document.getElementById('bt-rules-gen-btn')?.addEventListener('click', () => {
+        const selected = Array.from(document.querySelectorAll('.rule-cat-cb:checked')).map(cb => ({ cwe_id: cb.value, title: cb.value }));
+        generateAndShowRules(selected, 'web-application');
+    });
+
+    document.getElementById('gen-rules-from-scan-btn')?.addEventListener('click', () => {
+        const flat = [];
+        (currentScanResults || []).forEach(r => (r.vulnerabilities || []).forEach(v => flat.push(v)));
+        navigateToView('blueteam-view', 'bt-rules');
+        generateAndShowRules(flat, targetUrlInput?.value || '');
+    });
+
+    // ── False-Positive Critic on Scan Findings ──────
+    document.getElementById('run-critic-btn')?.addEventListener('click', async () => {
+        const flat = [];
+        (currentScanResults || []).forEach(r => (r.vulnerabilities || []).forEach(v => flat.push({ ...v, module: r.module })));
+        if (!flat.length) return showToast('No findings to evaluate yet.', 'Critic', 'info');
+        try {
+            const res = await fetch('/api/v1/blueteam/findings/critic', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ findings: flat })
+            });
+            const data = await res.json();
+            const banner = document.getElementById('critic-banner');
+            if (banner) {
+                banner.classList.remove('hidden');
+                banner.innerHTML = `<div class="row-inline" style="font-size:12px">
+                    <strong>Critic Review:</strong>
+                    <span class="status-pill ok">Confirmed: ${data.confirmed_high_confidence}</span>
+                    <span class="status-pill warn">Needs Review: ${data.needs_human_verification}</span>
+                    <span class="status-pill danger">Likely FP: ${data.likely_false_positive}</span>
+                    <span class="status-pill">Duplicates Removed: ${data.duplicates_removed}</span>
+                </div>`;
+            }
+        } catch (_) { showToast('Critic review failed.', 'Error', 'error'); }
+    });
+
+    // ── Evidence Vault ──────────────────────────────
+    async function loadEvidenceVault() {
+        const listDiv = document.getElementById('vault-list');
+        if (!listDiv) return;
+        try {
+            const res = await fetch('/api/v1/blueteam/evidence');
+            const data = await res.json();
+            const items = data.evidence || [];
+            if (!items.length) {
+                listDiv.innerHTML = '<div class="empty-state">No evidence stored in vault yet.</div>';
+                return;
+            }
+            listDiv.innerHTML = items.map(ev => `
+                <div class="finding-card info" style="margin-bottom:8px">
+                    <div class="finding-header">
+                        <div class="finding-title mono-text">${escapeHtml(ev.id)} · ${escapeHtml(ev.source)}</div>
+                        <div class="row-inline">
+                            <span class="status-pill">Redacted: ${ev.redacted_count}</span>
+                            <button class="pill-btn" onclick="verifyEvidenceItem('${escapeHtml(ev.id)}')">Verify SHA-256</button>
+                        </div>
+                    </div>
+                    <div class="finding-desc mono-text">SHA-256: ${escapeHtml(ev.sha256)}</div>
+                </div>
+            `).join('');
+        } catch (_) {}
+    }
+
+    window.verifyEvidenceItem = async (id) => {
+        try {
+            const res = await fetch(`/api/v1/blueteam/evidence/${encodeURIComponent(id)}/verify`);
+            const data = await res.json();
+            showToast(data.reason || (data.valid ? 'SHA-256 integrity verified.' : 'Integrity check failed!'), 'Evidence Vault', data.valid ? 'success' : 'error');
+        } catch (_) { showToast('Verification error.', 'Error', 'error'); }
+    };
+
+    document.getElementById('vault-refresh-btn')?.addEventListener('click', loadEvidenceVault);
+    document.getElementById('vault-store-btn')?.addEventListener('click', async () => {
+        const src = document.getElementById('vault-source-input')?.value.trim() || 'manual_analyst';
+        const content = document.getElementById('vault-content-input')?.value.trim();
+        if (!content) return showToast('Enter evidence text to store.', 'Evidence Vault', 'warning');
+        try {
+            const res = await fetch('/api/v1/blueteam/evidence/store', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ source: src, content, kind: 'analyst_artifact' })
+            });
+            if (res.ok) {
+                document.getElementById('vault-content-input').value = '';
+                showToast('Evidence stored with SHA-256 digest & secret redaction.', 'Evidence Vault', 'success');
+                loadEvidenceVault();
+            }
+        } catch (_) {}
+    });
+
+    // ── History Scan Diff Comparator ────────────────
+    async function populateDiffSelectors() {
+        try {
+            const res = await fetch('/api/scans/history?limit=50');
+            const data = await res.json();
+            const scans = data.scans || [];
+            const opts = '<option value="">Select scan...</option>' + scans.map(s =>
+                `<option value="${escapeHtml(s.scan_id)}">${escapeHtml(s.scan_id)} — ${escapeHtml(s.url)} (${s.vulnerability_count ?? 0} findings)</option>`
+            ).join('');
+            const bSel = document.getElementById('diff-baseline');
+            const cSel = document.getElementById('diff-current');
+            if (bSel) bSel.innerHTML = opts;
+            if (cSel) cSel.innerHTML = opts;
+        } catch (_) {}
+    }
+
+    document.getElementById('run-diff-btn')?.addEventListener('click', async () => {
+        const a = document.getElementById('diff-baseline')?.value;
+        const b = document.getElementById('diff-current')?.value;
+        const out = document.getElementById('diff-output');
+        if (!a || !b) return showToast('Select both a baseline scan and a current scan.', 'Scan Diff', 'warning');
+        try {
+            const res = await fetch(`/api/scans/diff/${encodeURIComponent(a)}/${encodeURIComponent(b)}`);
+            const d = await res.json();
+            if (!res.ok) return showToast(d.detail || 'Diff failed.', 'Error', 'error');
+            if (out) {
+                out.classList.remove('hidden');
+                const trendClass = d.trend === 'improved' ? 'ok' : (d.trend === 'regressed' ? 'danger' : '');
+                out.innerHTML = `
+                    <div class="row-inline mb-12">
+                        <span class="status-pill ${trendClass}">Trend: ${escapeHtml(d.trend.toUpperCase())}</span>
+                        <span class="status-pill">Risk Delta: ${d.risk_delta > 0 ? '+' : ''}${d.risk_delta}</span>
+                    </div>
+                    <div class="diff-summary">
+                        <div class="diff-box new"><div class="kpi-label">New Findings</div><div class="kpi-num">${d.summary.new_count}</div></div>
+                        <div class="diff-box resolved"><div class="kpi-label">Resolved</div><div class="kpi-num">${d.summary.resolved_count}</div></div>
+                        <div class="diff-box persistent"><div class="kpi-label">Persistent</div><div class="kpi-num">${d.summary.persistent_count}</div></div>
+                    </div>`;
+            }
+        } catch (_) { showToast('Failed to compare scans.', 'Error', 'error'); }
+    });
+
+    // ── ⌘K / Ctrl+K Quick Command Palette ───────────
+    const CMD_ITEMS = [
+        { label: 'Overview (SOC Command)', hint: 'View', action: () => navigateToView('overview-view') },
+        { label: 'Assessment Scanner', hint: 'View', action: () => navigateToView('scan-view') },
+        { label: 'Autonomous Corporate Playbooks', hint: 'View', action: () => navigateToView('playbooks-view') },
+        { label: 'Scan Templates', hint: 'View', action: () => navigateToView('templates-view') },
+        { label: 'Scan History & Regression Diff', hint: 'View', action: () => navigateToView('history-view') },
+        { label: 'Blue Team — Hardening Analyzer', hint: 'Defense', action: () => navigateToView('blueteam-view', 'bt-hardening') },
+        { label: 'Blue Team — SAST, Secrets & IaC Audit', hint: 'Defense', action: () => navigateToView('blueteam-view', 'bt-sast') },
+        { label: 'Blue Team — Access Log Threat Analyzer', hint: 'Defense', action: () => navigateToView('blueteam-view', 'bt-logs') },
+        { label: 'Blue Team — SIEM / WAF Rule Generator', hint: 'Defense', action: () => navigateToView('blueteam-view', 'bt-rules') },
+        { label: 'Blue Team — SHA-256 Evidence Vault', hint: 'Defense', action: () => navigateToView('blueteam-view', 'bt-vault') },
+        { label: 'Blue Team — Incident Tracker', hint: 'Defense', action: () => navigateToView('blueteam-view', 'bt-incidents') },
+        { label: 'Settings & Offensive Licensing', hint: 'System', action: () => navigateToView('settings-view') },
+        { label: 'Engagements', hint: 'View', action: () => navigateToView('engagements-view') },
+        { label: 'MITRE ATT&CK Matrix', hint: 'View', action: () => navigateToView('mitre-view') },
+    ];
+
+    const cmdModal = document.getElementById('cmd-palette-modal');
+    const cmdInput = document.getElementById('cmd-palette-input');
+    const cmdList = document.getElementById('cmd-palette-list');
+
+    function renderCmdList(filter = '') {
+        if (!cmdList) return;
+        const q = filter.trim().toLowerCase();
+        const items = CMD_ITEMS.filter(i => !q || i.label.toLowerCase().includes(q) || i.hint.toLowerCase().includes(q));
+        cmdList.innerHTML = '';
+        items.forEach(item => {
+            const btn = document.createElement('button');
+            btn.className = 'cmd-item';
+            btn.type = 'button';
+            btn.innerHTML = `<span>${escapeHtml(item.label)}</span><span>${escapeHtml(item.hint)}</span>`;
+            btn.onclick = () => { cmdModal?.classList.add('hidden'); item.action(); };
+            cmdList.appendChild(btn);
+        });
+    }
+
+    function openCmdPalette() {
+        cmdModal?.classList.remove('hidden');
+        if (cmdInput) { cmdInput.value = ''; cmdInput.focus(); }
+        renderCmdList('');
+    }
+
+    document.getElementById('cmd-palette-open')?.addEventListener('click', openCmdPalette);
+    document.getElementById('close-cmd-palette')?.addEventListener('click', () => cmdModal?.classList.add('hidden'));
+    cmdInput?.addEventListener('input', () => renderCmdList(cmdInput.value));
+    document.addEventListener('keydown', (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+            e.preventDefault();
+            openCmdPalette();
+        } else if (e.key === 'Escape' && cmdModal && !cmdModal.classList.contains('hidden')) {
+            cmdModal.classList.add('hidden');
+        }
+    });
+
+    // ── 2026 Threat Intel (KEV), OWASP 2025/2026 & Tool Matrix ──
+    let cachedOwaspData = null;
+
+    function renderKevList(container, items) {
+        if (!container) return;
+        if (!items || !items.length) {
+            container.innerHTML = '<div class="empty-state">No matching KEV advisories found.</div>';
+            return;
+        }
+        container.innerHTML = items.slice(0, 12).map(a => `
+            <div class="kev-row">
+                <div class="kev-head">
+                    <span class="kev-cve">${escapeHtml(a.cve_id || '')} <span style="font-weight:400;color:var(--text-2);font-family:var(--font)">${escapeHtml(a.product || '')}</span></span>
+                    <span class="kev-vendor">${escapeHtml(a.vendor || '')}${a.year ? ' (' + a.year + ')' : ''}</span>
+                </div>
+                <div class="kev-summary">${escapeHtml(a.summary || '')}</div>
+                ${a.remediation ? `<div class="kev-fix"><strong>Remediation:</strong> ${escapeHtml(a.remediation)}</div>` : ''}
+            </div>
+        `).join('');
+    }
+
+    async function loadKevIntel(live = false) {
+        try {
+            const res = await fetch(`/api/v1/blueteam/kev/advisories?live=${live ? 'true' : 'false'}&limit=15`);
+            const data = await res.json();
+            const combined = [...(data.baseline_2025_2026 || []), ...(data.live_cisa_kev || [])];
+            renderKevList(document.getElementById('ov-kev-list'), combined);
+            renderKevList(document.getElementById('bt-kev-results'), combined);
+            if (live) showToast(`Synced ${data.live_cisa_kev?.length || 0} live CISA KEV advisories.`, 'CISA KEV', 'success');
+        } catch (_) {}
+    }
+
+    async function runKevStackMatch(rawInput, targetEl) {
+        const techs = (rawInput || '').split(',').map(s => s.trim()).filter(Boolean);
+        if (!techs.length) return loadKevIntel(false);
+        try {
+            const res = await fetch('/api/v1/blueteam/kev/match', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ technologies: techs, include_live_feed: false })
+            });
+            const data = await res.json();
+            renderKevList(targetEl, data.advisories || []);
+            showToast(`Matched ${data.match_count || 0} KEV advisories for ${techs.join(', ')}.`, 'KEV Matcher', data.match_count ? 'warning' : 'success');
+        } catch (_) {}
+    }
+
+    document.getElementById('ov-sync-kev-btn')?.addEventListener('click', () => loadKevIntel(true));
+    document.getElementById('bt-kev-sync-btn')?.addEventListener('click', () => loadKevIntel(true));
+    document.getElementById('ov-kev-match-btn')?.addEventListener('click', () =>
+        runKevStackMatch(document.getElementById('ov-kev-query')?.value, document.getElementById('ov-kev-list'))
+    );
+    document.getElementById('bt-kev-match-btn')?.addEventListener('click', () =>
+        runKevStackMatch(document.getElementById('bt-kev-input')?.value, document.getElementById('bt-kev-results'))
+    );
+
+    function renderOwaspTab(tabKey) {
+        const grid = document.getElementById('ov-owasp-grid');
+        if (!grid || !cachedOwaspData) return;
+        const items = cachedOwaspData[tabKey] || [];
+        grid.innerHTML = items.map(item => `
+            <div class="owasp-chip"><code>${escapeHtml(item.id)}</code><span>${escapeHtml(item.name)}</span></div>
+        `).join('');
+    }
+
+    document.querySelectorAll('[data-std-tab]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('[data-std-tab]').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            renderOwaspTab(btn.dataset.stdTab);
+        });
+    });
+
+    async function loadToolMatrixAndStandards() {
+        try {
+            const [extRes, sastRes, stdRes] = await Promise.all([
+                fetch('/api/external-tools').then(r => r.json()).catch(() => ({ tools: {} })),
+                fetch('/api/v1/blueteam/sast/tools').then(r => r.json()).catch(() => ({ ecosystem_tools: {} })),
+                fetch('/api/v1/blueteam/standards/owasp-2025').then(r => r.json()).catch(() => ({})),
+            ]);
+            const allTools = { ...(extRes.tools || {}), ...(sastRes.ecosystem_tools || {}) };
+            const names = Object.keys(allTools).sort();
+            const readyCount = names.filter(n => allTools[n]).length;
+            const countBadge = document.getElementById('ov-tools-count');
+            if (countBadge) {
+                countBadge.textContent = `${readyCount}/${names.length} Installed`;
+                countBadge.className = readyCount > 0 ? 'status-pill ok' : 'status-pill warn';
+            }
+            const matrix = document.getElementById('ov-tools-matrix');
+            if (matrix) {
+                matrix.innerHTML = names.map(name => {
+                    const ok = Boolean(allTools[name]);
+                    return `<span class="tool-pill ${ok ? 'ready' : 'missing'}" title="${ok ? 'Installed & ready' : 'Not installed on host'}"><span class="dot"></span>${escapeHtml(name)}</span>`;
+                }).join('');
+            }
+            cachedOwaspData = stdRes;
+            renderOwaspTab('web_top_10_2025');
+        } catch (_) {}
+    }
+
+    // ── Inline Engagements & MITRE Matrix Views ─────
+    async function loadEngagements() {
+        const tbody = document.getElementById('engagements-list');
+        if (!tbody) return;
+        try {
+            const res = await fetch('/api/v1/engagements');
+            const items = await res.json();
+            if (!Array.isArray(items) || !items.length) {
+                tbody.innerHTML = '<tr><td colspan="5" class="empty-state">No engagements stored yet.</td></tr>';
+                return;
+            }
+            tbody.innerHTML = items.map(e => `
+                <tr>
+                    <td class="mono-text">${escapeHtml(e.id)}</td>
+                    <td><strong>${escapeHtml(e.name)}</strong></td>
+                    <td><span class="status-pill">${escapeHtml(e.phase)}</span></td>
+                    <td class="mono-text">${escapeHtml((e.allowed_domains || []).join(', '))}</td>
+                    <td><span class="badge">${e.findings_count ?? 0}</span></td>
+                </tr>
+            `).join('');
+        } catch (_) {}
+    }
+
+    document.getElementById('eng-refresh-btn')?.addEventListener('click', loadEngagements);
+    document.getElementById('eng-create-btn')?.addEventListener('click', async () => {
+        const name = document.getElementById('eng-name')?.value.trim();
+        const domains = (document.getElementById('eng-domains')?.value || '').split(',').map(s => s.trim()).filter(Boolean);
+        if (!name || !domains.length) return showToast('Enter an engagement name and at least one allowed domain.', 'Engagements', 'warning');
+        try {
+            const res = await fetch('/api/v1/engagements', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name, allowed_domains: domains })
+            });
+            const data = await res.json();
+            if (!res.ok) return showToast(data.detail || 'Could not create engagement.', 'Error', 'error');
+            document.getElementById('eng-name').value = '';
+            document.getElementById('eng-domains').value = '';
+            showToast(`Engagement '${name}' created.`, 'Engagements', 'success');
+            loadEngagements();
+        } catch (_) {}
+    });
+
+    async function loadMitreMatrix() {
+        try {
+            const res = await fetch('/api/mitre/matrix');
+            const data = await res.json();
+            const tCount = document.getElementById('mitre-tactics-count');
+            const rCount = document.getElementById('mitre-rules-count');
+            const hCount = document.getElementById('mitre-hits-count');
+            const sCount = document.getElementById('mitre-scans-count');
+            if (tCount) tCount.textContent = String((data.tactics || []).length);
+            if (rCount) rCount.textContent = String(data.mapped_vuln_types ?? 0);
+            if (hCount) hCount.textContent = String(data.total_hits ?? 0);
+            if (sCount) sCount.textContent = String(data.scans_analyzed ?? 0);
+            const grid = document.getElementById('mitre-tactics-grid');
+            if (grid) {
+                grid.innerHTML = (data.tactics || []).map(t => `
+                    <div class="owasp-chip"><code>${escapeHtml(t.id)}</code><span>${escapeHtml(t.name)}</span></div>
+                `).join('');
+            }
+        } catch (_) {}
+    }
+    document.getElementById('mitre-refresh-btn')?.addEventListener('click', loadMitreMatrix);
+
+    // ── Autonomous Corporate Playbooks ──────────────
+    let cachedPlaybooks = [];
+    let activePlaybookFilter = 'all';
+    let activePlaybookRunId = null;
+    let activePlaybookStages = [];
+
+    function renderPlaybooksGrid() {
+        const grid = document.getElementById('playbooks-grid');
+        if (!grid) return;
+        const list = cachedPlaybooks.filter(pb => activePlaybookFilter === 'all' || pb.tier === activePlaybookFilter);
+        if (!list.length) {
+            grid.innerHTML = '<div class="empty-state">No playbooks match this filter.</div>';
+            return;
+        }
+        grid.innerHTML = '';
+        list.forEach(pb => {
+            const card = document.createElement('div');
+            card.className = pb.locked ? 'playbook-card locked' : 'playbook-card';
+            const badge = pb.requires_license
+                ? (pb.locked ? '<span class="status-pill warn">PRO · Locked</span>' : '<span class="status-pill ok">PRO · Licensed</span>')
+                : '<span class="status-pill ok">Defensive · Free</span>';
+            const stagesHtml = (pb.stages || []).map(st => `
+                <div class="pb-stage-row">
+                    <span class="pb-stage-name">${escapeHtml(st.name)}</span>
+                    <span class="pb-stage-mods">${st.modules.length} mod${st.run_hardening ? ' + Hardening' : ''}${st.run_kev_match ? ' + KEV' : ''}</span>
+                </div>
+            `).join('');
+            card.innerHTML = `
+                <div class="pb-head">
+                    <div>
+                        <div class="pb-title">${escapeHtml(pb.name)}</div>
+                        <div class="pb-scenario">${escapeHtml(pb.scenario)} (${escapeHtml(pb.estimated_time)})</div>
+                    </div>
+                    ${badge}
+                </div>
+                <p class="muted-desc" style="margin:0">${escapeHtml(pb.description)}</p>
+                <div class="pb-stages">${stagesHtml}</div>
+                <div class="pb-cli" title="CLI command">${escapeHtml(pb.cli_command)}</div>
+                <div class="pb-footer">
+                    <button class="pill-btn copy-cli-btn" type="button">Copy CLI</button>
+                    <button class="btn-primary run-pb-btn" type="button">${pb.locked ? 'License Required' : 'Run Playbook'}</button>
+                </div>
+            `;
+            card.querySelector('.copy-cli-btn').onclick = () => {
+                const targetVal = document.getElementById('playbook-target-url')?.value.trim() || 'https://target.company.com';
+                navigator.clipboard.writeText(`sentinel-playbook run ${pb.id} -u ${targetVal}`);
+                showToast('CLI command copied.', 'Playbook', 'success', 2000);
+            };
+            card.querySelector('.run-pb-btn').onclick = () => launchPlaybook(pb);
+            grid.appendChild(card);
+        });
+    }
+
+    async function loadPlaybooks() {
+        try {
+            const res = await fetch('/api/playbooks');
+            const data = await res.json();
+            cachedPlaybooks = data.playbooks || [];
+            const pill = document.getElementById('pb-count-pill');
+            if (pill) pill.textContent = `${cachedPlaybooks.length} Scenarios`;
+            renderPlaybooksGrid();
+        } catch (_) {}
+    }
+
+    document.querySelectorAll('[data-pb-filter]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('[data-pb-filter]').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            activePlaybookFilter = btn.dataset.pbFilter || 'all';
+            renderPlaybooksGrid();
+        });
+    });
+
+    function renderPlaybookTimeline() {
+        const tl = document.getElementById('pb-run-timeline');
+        if (!tl) return;
+        tl.innerHTML = activePlaybookStages.map(st => {
+            const cls = st.status === 'completed' ? 'ok' : (st.status === 'running' ? 'warn' : '');
+            return `
+                <div class="stage-step">
+                    <div>
+                        <strong>${escapeHtml(st.name)}</strong>
+                        <span class="mono-text" style="margin-left:8px;font-size:11px;color:var(--text-3)">${escapeHtml((st.modules || []).join(', '))}</span>
+                    </div>
+                    <div class="row-inline">
+                        <span class="mono-text" style="font-size:11px">${st.findings_count ?? 0} findings</span>
+                        <span class="status-pill ${cls}">${escapeHtml(st.status || 'pending')}</span>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    async function launchPlaybook(pb) {
+        const url = document.getElementById('playbook-target-url')?.value.trim();
+        if (!url) return showToast('Enter an authorized target URL first.', 'Playbook', 'warning');
+        try {
+            const res = await fetch(`/api/playbooks/${encodeURIComponent(pb.id)}/run`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ url })
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                showToast(data.detail || 'Playbook rejected.', res.status === 403 ? 'Offensive License Required' : 'Error', 'error', 7000);
+                return;
+            }
+            activePlaybookRunId = data.run_id;
+            activePlaybookStages = (pb.stages || []).map(s => ({ ...s, status: 'pending', findings_count: 0 }));
+            const card = document.getElementById('playbook-runner-card');
+            card?.classList.remove('hidden');
+            const titleEl = document.getElementById('pb-run-title');
+            if (titleEl) titleEl.textContent = `${pb.name} (${data.run_id})`;
+            const statusEl = document.getElementById('pb-run-status');
+            if (statusEl) { statusEl.textContent = 'Running'; statusEl.className = 'status-pill warn'; }
+            const sumEl = document.getElementById('pb-run-summary');
+            if (sumEl) sumEl.innerHTML = '';
+            renderPlaybookTimeline();
+            card?.scrollIntoView({ behavior: 'smooth' });
+            showToast(`Started autonomous playbook '${pb.name}'.`, 'Playbook', 'success');
+        } catch (_) {
+            showToast('Failed to start playbook.', 'Error', 'error');
+        }
+    }
+
+    function handlePlaybookEvent(ev) {
+        if (!activePlaybookRunId || ev.run_id !== activePlaybookRunId) return;
+        const statusEl = document.getElementById('pb-run-status');
+        const sumEl = document.getElementById('pb-run-summary');
+        if (ev.type === 'playbook_stage_start' || ev.type === 'playbook_stage_complete') {
+            if (typeof ev.stage_index === 'number' && activePlaybookStages[ev.stage_index]) {
+                activePlaybookStages[ev.stage_index] = ev.stage;
+                renderPlaybookTimeline();
+            }
+        } else if (ev.type === 'playbook_complete' && ev.report) {
+            const r = ev.report;
+            if (statusEl) { statusEl.textContent = `Completed (${r.duration_seconds}s)`; statusEl.className = 'status-pill ok'; }
+            if (sumEl) {
+                sumEl.innerHTML = `
+                    <div class="row-inline">
+                        <span class="status-pill">Findings: ${r.total_vulnerabilities}</span>
+                        ${r.hardening_grade ? `<span class="status-pill ok">Hardening: ${escapeHtml(r.hardening_grade)} (${r.hardening_score}/100)</span>` : ''}
+                        ${r.evidence_id ? `<span class="status-pill">Evidence: ${escapeHtml(r.evidence_id)}</span>` : ''}
+                        <a class="pill-btn" href="/api/scans/${encodeURIComponent(r.run_id)}/export?format=json">Export JSON</a>
+                        <a class="pill-btn" href="/api/scans/${encodeURIComponent(r.run_id)}/export?format=sarif">Export SARIF</a>
+                        <a class="pill-btn" href="/api/scans/${encodeURIComponent(r.run_id)}/export?format=html">Export HTML</a>
+                    </div>
+                `;
+            }
+            showToast(`Playbook completed with ${r.total_vulnerabilities} finding(s).`, 'Playbook Done', 'success');
+        } else if (ev.type === 'playbook_error') {
+            if (statusEl) { statusEl.textContent = 'Failed'; statusEl.className = 'status-pill danger'; }
+            showToast(ev.error || 'Playbook execution failed.', 'Playbook Error', 'error');
+        }
+    }
+
     // ── Init ────────────────────────────────────────
+    loadOverview();
+    loadKevIntel(false);
+    loadToolMatrixAndStandards();
+    loadLicenseStatus();
     initializeMatrix();
     loadSettings();
     initPayloadCategories();

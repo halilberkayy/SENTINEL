@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SENTINEL</title>
+    <title>SENTINEL — Security Operations Console</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -19,7 +19,7 @@
                 <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
                     <path d="M16 2.5l11 3.6v8.2c0 7.6-4.7 12.4-11 14.7C9.7 26.7 5 21.9 5 14.3V6.1l11-3.6z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
                     <circle cx="16" cy="14" r="4.3" stroke="currentColor" stroke-width="1.8"/>
-                    <circle cx="16" cy="14" r="1.6" fill="#f2555a"/>
+                    <circle cx="16" cy="14" r="1.6" fill="var(--red)"/>
                     <path d="M16 18.3V23" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
                 </svg>
             </div>
@@ -30,65 +30,199 @@
         </div>
 
         <nav class="sidebar-nav">
-            <a href="#" class="nav-item active" data-target="scan-view">
-                <i class="fa-solid fa-magnifying-glass"></i>
-                <span>Red Team</span>
+            <div class="nav-section-label">Operations</div>
+            <a href="#" class="nav-item active" data-target="overview-view" data-label="Overview">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+                <span>Overview</span>
             </a>
-            <a href="#" class="nav-item" data-target="templates-view">
-                <i class="fa-solid fa-bookmark"></i>
+            <a href="#" class="nav-item" data-target="scan-view" data-label="Assessment Scanner">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <span>Scanner</span>
+            </a>
+            <a href="#" class="nav-item" data-target="playbooks-view" data-label="Autonomous Playbooks">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                <span>Playbooks</span>
+            </a>
+            <a href="#" class="nav-item" data-target="templates-view" data-label="Scan Templates">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
                 <span>Templates</span>
             </a>
-            <a href="#" class="nav-item" data-target="history-view">
-                <i class="fa-solid fa-clock-rotate-left"></i>
-                <span>History</span>
+            <a href="#" class="nav-item" data-target="history-view" data-label="Scan History & Diff">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                <span>History &amp; Diff</span>
             </a>
-            <a href="#" class="nav-item" data-target="payloads-view">
-                <i class="fa-solid fa-flask"></i>
-                <span>Payloads</span>
-            </a>
-            <a href="/campaigns" class="nav-item">
-                <i class="fa-solid fa-flag"></i>
+            <a href="#" class="nav-item" data-target="engagements-view" data-label="Engagements">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
                 <span>Engagements</span>
             </a>
-            <a href="#" class="nav-item" data-target="blueteam-view">
-                <i class="fa-solid fa-shield-halved"></i>
+            <a href="#" class="nav-item" data-target="mitre-view" data-label="MITRE Matrix">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+                <span>MITRE Matrix</span>
+            </a>
+
+            <div class="nav-section-label">Defense</div>
+            <a href="#" class="nav-item" data-target="blueteam-view" data-label="Blue Team Workbench">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
                 <span>Blue Team</span>
             </a>
-            <a href="#" class="nav-item" data-target="settings-view">
-                <i class="fa-solid fa-gear"></i>
+
+            <div class="nav-section-label">Reference &amp; System</div>
+            <a href="#" class="nav-item" data-target="payloads-view" data-label="Payload Library">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M9 3h6M10 3v6.5L4.5 19a1.5 1.5 0 0 0 1.3 2.2h12.4a1.5 1.5 0 0 0 1.3-2.2L14 9.5V3"/></svg>
+                <span>Payloads</span>
+            </a>
+            <a href="#" class="nav-item" data-target="settings-view" data-label="Settings & Licensing">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
                 <span>Settings</span>
             </a>
         </nav>
 
         <div class="sidebar-footer">
             <div class="status-dot"></div>
-            <span id="module-count">modules</span>
+            <span id="module-count">51 modules</span>
         </div>
     </aside>
 
-    <!-- Main Content -->
+    <!-- Main Workspace -->
     <main class="main">
-        <!-- ============ SCAN VIEW ============ -->
-        <div id="scan-view" class="view active">
-            <div class="view-header">
-                <h1>Red Team</h1>
+        <!-- Top Utility Bar -->
+        <header class="topbar">
+            <div class="topbar-left">
+                <span>SENTINEL</span>
+                <span>/</span>
+                <span class="topbar-crumb" id="topbar-crumb">Overview</span>
+            </div>
+            <div class="topbar-right">
+                <button class="cmd-trigger" id="cmd-palette-open" type="button" title="Quick jump (Ctrl/Cmd + K)">
+                    <span>Quick Jump</span>
+                    <span class="kbd">⌘K</span>
+                </button>
+                <span id="license-header-badge" class="status-pill">Checking license...</span>
                 <div class="session-timer" id="session-clock">00:00:00</div>
+                <button class="theme-btn" id="theme-toggle-btn" type="button" title="Toggle Dark / Light theme" aria-label="Toggle theme">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+                </button>
+            </div>
+        </header>
+
+        <!-- ============ OVERVIEW (SOC COMMAND) VIEW ============ -->
+        <div id="overview-view" class="view active">
+            <div class="view-header">
+                <div>
+                    <h1>Security Operations Overview</h1>
+                </div>
+                <div class="row-inline">
+                    <button class="btn-ghost" type="button" data-jump="blueteam-view">Open Blue Team</button>
+                    <button class="btn-primary" type="button" data-jump="scan-view">New Assessment</button>
+                </div>
+            </div>
+
+            <div class="metric-strip">
+                <div class="metric-cell">
+                    <div class="kpi-label">Completed scans</div>
+                    <div class="kpi-num" id="kpi-scans">0</div>
+                    <div class="kpi-sub">Local history store</div>
+                </div>
+                <div class="metric-cell">
+                    <div class="kpi-label">Open incidents</div>
+                    <div class="kpi-num" id="kpi-incidents">0</div>
+                    <div class="kpi-sub" id="kpi-incidents-sub">Blue Team tracker</div>
+                </div>
+                <div class="metric-cell">
+                    <div class="kpi-label">Evidence vault</div>
+                    <div class="kpi-num" id="kpi-evidence">0</div>
+                    <div class="kpi-sub">SHA-256 verified</div>
+                </div>
+                <div class="metric-cell">
+                    <div class="kpi-label">License tier</div>
+                    <div class="kpi-num" id="kpi-license" style="font-size:17px;padding-top:4px">—</div>
+                    <div class="kpi-sub" id="kpi-license-sub">Checking authority</div>
+                </div>
+            </div>
+
+            <div class="ops-grid">
+                <!-- Left: 2026 CISA KEV Threat Intel -->
+                <div class="card">
+                    <div class="card-header">
+                        <h2>CISA KEV 2026 (BOD 26-04)</h2>
+                        <button id="ov-sync-kev-btn" class="pill-btn" type="button">Sync live feed</button>
+                    </div>
+                    <div class="card-body">
+                        <div class="row-inline mb-12">
+                            <input type="text" id="ov-kev-query" class="filter-search mono-input" placeholder="Match server stack (FortiOS, Next.js, Ivanti, Apache)">
+                            <button id="ov-kev-match-btn" class="btn-primary" type="button">Match stack</button>
+                        </div>
+                        <div id="ov-kev-list" class="kev-list">
+                            <div class="empty-state">Loading KEV advisories...</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Right: Ecosystem Tool Readiness + Standards -->
+                <div style="display:flex;flex-direction:column;gap:16px">
+                    <div class="card">
+                        <div class="card-header">
+                            <h2>Ecosystem tool readiness</h2>
+                            <span id="ov-tools-count" class="status-pill">Checking...</span>
+                        </div>
+                        <div class="card-body">
+                            <p class="muted-desc">Host binary status for assessment tools (Nmap, Nuclei, FFuf, Gobuster, Nikto) and Blue Team analyzers (Trivy, Gitleaks, Semgrep, Checkov).</p>
+                            <div id="ov-tools-matrix" class="tool-matrix"></div>
+                        </div>
+                    </div>
+                    <div class="card">
+                        <div class="card-header">
+                            <h2>Standards coverage</h2>
+                            <span class="status-pill ok">OWASP 2025/2026</span>
+                        </div>
+                        <div class="card-body">
+                            <div class="row-inline mb-12">
+                                <button class="pill-btn active" data-std-tab="web_top_10_2025" type="button">Web Top 10 (2025)</button>
+                                <button class="pill-btn" data-std-tab="llm_top_10_2025" type="button">LLM / GenAI Top 10</button>
+                            </div>
+                            <div id="ov-owasp-grid" class="owasp-grid"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <h2>Recent Assessments</h2>
+                    <button class="btn-ghost" type="button" data-jump="history-view">View All &amp; Diff</button>
+                </div>
+                <table class="table">
+                    <thead>
+                        <tr><th>Scan ID</th><th>Target</th><th>Findings</th><th>Completed</th><th>Export</th></tr>
+                    </thead>
+                    <tbody id="overview-recent-scans">
+                        <tr><td colspan="5" class="empty-state">No assessments recorded yet. Launch a scan or Blue Team audit to begin.</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- ============ SCANNER VIEW ============ -->
+        <div id="scan-view" class="view">
+            <div class="view-header">
+                <h1>Assessment Scanner</h1>
+                <div class="row-inline">
+                    <button class="pill-btn" data-preset="bounty" type="button">Bounty Baseline</button>
+                    <button class="pill-btn" data-preset="recon" type="button">Recon</button>
+                    <button class="pill-btn" data-preset="config" type="button">Config</button>
+                </div>
             </div>
 
             <!-- Target Input -->
             <div class="target-bar">
                 <div class="target-input-wrap">
-                    <i class="fa-solid fa-globe"></i>
                     <input type="url" id="target-url" placeholder="https://example.com" autocomplete="off" spellcheck="false">
                 </div>
-                <div class="auto-switch" id="auto-switch" title="Auto: keşfet ve bulgulara göre takip taramalarını otomatik zincirle / discover and chain follow-up scans automatically">
+                <div class="auto-switch" id="auto-switch" title="Auto: discover and chain follow-up scans automatically">
                     <div class="toggle" id="auto-toggle"></div>
                     <span>Auto</span>
                 </div>
-                <button id="start-scan-btn" class="btn-primary">
-                    <i class="fa-solid fa-play"></i>
-                    Start Scan
-                </button>
+                <button id="start-scan-btn" class="btn-primary">Start Scan</button>
             </div>
 
             <!-- Module Selection -->
@@ -96,21 +230,23 @@
                 <div class="card-header">
                     <h2>Modules</h2>
                     <div class="card-actions">
-                        <button id="select-all" class="btn-ghost">Select All</button>
+                        <button id="select-all" class="btn-ghost">Select Unlocked</button>
                         <button id="deselect-all" class="btn-ghost">Clear</button>
                     </div>
                 </div>
+                <div class="filter-toolbar">
+                    <input type="text" id="module-search" class="filter-search" placeholder="Filter modules by name or id...">
+                    <button class="pill-btn active" data-tier-filter="all" type="button">All</button>
+                    <button class="pill-btn" data-tier-filter="defensive" type="button">Defensive (Free)</button>
+                    <button class="pill-btn" data-tier-filter="offensive" type="button">Offensive (PRO)</button>
+                </div>
                 <div id="modules-grid" class="modules-grid">
-                    <div class="loading-placeholder">
-                        <i class="fa-solid fa-spinner fa-spin"></i>
-                        <span>Loading modules...</span>
-                    </div>
+                    <div class="loading-placeholder"><span>Loading modules...</span></div>
                 </div>
             </div>
 
             <!-- Results Section -->
             <div id="results-section" class="hidden">
-                <!-- Progress -->
                 <div class="stats-row">
                     <div class="stat-card">
                         <div class="stat-label">Progress</div>
@@ -120,7 +256,7 @@
                         </div>
                     </div>
                     <div class="stat-card">
-                        <div class="stat-label">Vulnerabilities</div>
+                        <div class="stat-label">Findings</div>
                         <div class="stat-value stat-danger" id="vuln-count">0</div>
                         <div class="stat-sub" id="risk-indicator">Scanning...</div>
                     </div>
@@ -130,41 +266,36 @@
                     </div>
                 </div>
 
-                <!-- Alerts -->
                 <div id="alerts-banner" class="alerts-banner hidden"></div>
 
-                <!-- Chart -->
                 <div class="card">
                     <div class="card-header"><h2>Severity Distribution</h2></div>
-                    <div class="chart-wrap">
-                        <canvas id="vuln-chart"></canvas>
-                    </div>
+                    <div class="chart-wrap"><canvas id="vuln-chart"></canvas></div>
                 </div>
 
-                <!-- Log -->
                 <div class="card">
-                    <div class="card-header">
-                        <h2>Log</h2>
-                        <i class="fa-solid fa-terminal" style="opacity:0.4"></i>
-                    </div>
+                    <div class="card-header"><h2>Execution Log</h2></div>
                     <div id="log-viewer" class="log-viewer">
-                        <div class="log-line info">Ready. Enter a target URL to begin.</div>
+                        <div class="log-line info">Ready. Enter an authorized target URL to begin.</div>
                     </div>
                 </div>
 
-                <!-- Findings -->
                 <div class="card">
                     <div class="card-header">
                         <h2>Findings</h2>
-                        <button id="handoff-btn" class="btn-ghost" type="button">Send high and critical to Blue Team</button>
+                        <div class="row-inline">
+                            <button id="run-critic-btn" class="btn-ghost" type="button">Run False-Positive Critic</button>
+                            <button id="gen-rules-from-scan-btn" class="btn-ghost" type="button">Generate SIEM/WAF Rules</button>
+                            <button id="handoff-btn" class="btn-ghost" type="button">Send High/Critical to Incidents</button>
+                        </div>
                     </div>
+                    <div id="critic-banner" class="hidden" style="padding:12px 18px;border-bottom:1px solid var(--border)"></div>
                     <div id="findings-grid" class="findings-grid"></div>
                 </div>
 
-                <!-- AI Reports -->
                 <div id="ai-intel-section" class="card">
                     <div class="card-header">
-                        <h2><i class="fa-solid fa-brain" style="opacity:0.5; margin-right:8px"></i>AI Report</h2>
+                        <h2>AI Narrative Report</h2>
                         <span id="ai-status" class="badge badge-info">Ready</span>
                     </div>
                     <div class="ai-controls">
@@ -174,14 +305,11 @@
                         <button class="ai-btn btn-primary" data-type="all">Full Analysis</button>
                         <select id="ai-language" class="select-small">
                             <option value="en">English</option>
-                            <option value="tr">Turkce</option>
+                            <option value="tr">Türkçe</option>
                         </select>
                     </div>
                     <div id="ai-report-container" style="display:none">
-                        <div id="ai-loading" class="loading-placeholder" style="display:none">
-                            <i class="fa-solid fa-spinner fa-spin"></i>
-                            <span>Generating report...</span>
-                        </div>
+                        <div id="ai-loading" class="loading-placeholder" style="display:none"><span>Generating report...</span></div>
                         <div id="ai-report-content" class="ai-report-content"></div>
                     </div>
                 </div>
@@ -193,7 +321,7 @@
                 <div class="modal-content">
                     <div class="modal-header">
                         <h3>Proof of Concept</h3>
-                        <button class="btn-icon" id="close-poc-modal"><i class="fa-solid fa-xmark"></i></button>
+                        <button class="btn-icon" id="close-poc-modal">&times;</button>
                     </div>
                     <div class="modal-body">
                         <div class="poc-tabs">
@@ -204,11 +332,44 @@
                             <button class="poc-tab" data-format="html">HTML</button>
                         </div>
                         <pre id="poc-code" class="code-block"><code></code></pre>
-                        <button class="btn-primary" id="copy-poc" style="width:100%; margin-top:12px">
-                            <i class="fa-solid fa-copy"></i> Copy
-                        </button>
+                        <button class="btn-primary mt-12" id="copy-poc" style="width:100%">Copy</button>
                     </div>
                 </div>
+            </div>
+        </div>
+
+        <!-- ============ AUTONOMOUS PLAYBOOKS VIEW ============ -->
+        <div id="playbooks-view" class="view">
+            <div class="view-header">
+                <h1>Autonomous Corporate Playbooks</h1>
+                <span class="status-pill" id="pb-count-pill">8 Scenarios</span>
+            </div>
+
+            <div class="target-bar">
+                <div class="target-input-wrap">
+                    <input type="url" id="playbook-target-url" placeholder="https://target.company.com" autocomplete="off" spellcheck="false">
+                </div>
+                <div class="row-inline">
+                    <button class="pill-btn active" data-pb-filter="all" type="button">All (8)</button>
+                    <button class="pill-btn" data-pb-filter="defensive" type="button">Defensive (Free)</button>
+                    <button class="pill-btn" data-pb-filter="offensive" type="button">Licensed Pentest (PRO)</button>
+                </div>
+            </div>
+
+            <!-- Live Sequential Execution Timeline -->
+            <div id="playbook-runner-card" class="card hidden">
+                <div class="card-header">
+                    <h2 id="pb-run-title">Autonomous Run</h2>
+                    <span id="pb-run-status" class="status-pill">Running</span>
+                </div>
+                <div class="card-body">
+                    <div id="pb-run-timeline" class="stage-timeline"></div>
+                    <div id="pb-run-summary" class="mt-12"></div>
+                </div>
+            </div>
+
+            <div id="playbooks-grid" class="playbook-grid">
+                <div class="loading-placeholder"><span>Loading corporate playbooks...</span></div>
             </div>
         </div>
 
@@ -217,39 +378,44 @@
             <div class="view-header"><h1>Scan Templates</h1></div>
             <div class="target-bar">
                 <div class="target-input-wrap">
-                    <i class="fa-solid fa-globe"></i>
                     <input type="url" id="template-target-url" placeholder="https://example.com" autocomplete="off">
                 </div>
             </div>
             <div class="card">
                 <div class="card-header">
-                    <h2>Templates</h2>
+                    <h2>Presets</h2>
                     <span id="template-count" class="badge badge-info">Loading...</span>
                 </div>
                 <div id="templates-grid" class="templates-grid">
-                    <div class="loading-placeholder">
-                        <i class="fa-solid fa-spinner fa-spin"></i>
-                        <span>Loading templates...</span>
-                    </div>
+                    <div class="loading-placeholder"><span>Loading templates...</span></div>
                 </div>
             </div>
         </div>
 
-        <!-- ============ HISTORY VIEW ============ -->
+        <!-- ============ HISTORY & DIFF VIEW ============ -->
         <div id="history-view" class="view">
             <div class="view-header">
-                <h1>Scan History</h1>
-                <button id="clear-history" class="btn-ghost btn-danger">Clear All</button>
+                <h1>Scan History &amp; Regression Diff</h1>
+                <button id="clear-history" class="btn-ghost btn-danger">Clear Local Cache</button>
             </div>
+
+            <div class="card">
+                <div class="card-header"><h2>Regression Diff Comparator</h2></div>
+                <div class="card-body">
+                    <p class="muted-desc">Compare any two persisted scans to identify newly introduced, resolved, and persistent vulnerabilities.</p>
+                    <div class="row-inline">
+                        <select id="diff-baseline" class="select-small" style="min-width:220px"><option value="">Select baseline scan...</option></select>
+                        <select id="diff-current" class="select-small" style="min-width:220px"><option value="">Select current scan...</option></select>
+                        <button id="run-diff-btn" class="btn-primary" type="button">Compare Scans</button>
+                    </div>
+                    <div id="diff-output" class="hidden mt-12"></div>
+                </div>
+            </div>
+
             <div class="card">
                 <table class="table">
                     <thead>
-                        <tr>
-                            <th>Target</th>
-                            <th>Date</th>
-                            <th>Findings</th>
-                            <th>Actions</th>
-                        </tr>
+                        <tr><th>Target</th><th>Date</th><th>Findings</th><th>Actions &amp; Export</th></tr>
                     </thead>
                     <tbody id="history-list">
                         <tr><td colspan="4" class="empty-state">No scan history yet</td></tr>
@@ -260,116 +426,354 @@
 
         <!-- ============ PAYLOADS VIEW ============ -->
         <div id="payloads-view" class="view">
-            <div class="view-header"><h1>Payloads</h1></div>
-            <div class="payloads-layout">
-                <div class="card payload-sidebar">
-                    <div class="card-header"><h2>Category</h2></div>
-                    <div class="payload-cats">
-                        <button class="cat-btn active" data-cat="all">All</button>
-                        <button class="cat-btn" data-cat="XSS">XSS</button>
-                        <button class="cat-btn" data-cat="SQLi">SQLi</button>
-                        <button class="cat-btn" data-cat="SSRF">SSRF</button>
-                        <button class="cat-btn" data-cat="LFI">LFI / RFI</button>
-                        <button class="cat-btn" data-cat="RCE">RCE</button>
-                        <button class="cat-btn" data-cat="XXE">XXE</button>
-                    </div>
+            <div class="view-header">
+                <h1>Payload Reference Library</h1>
+                <span class="status-pill">Reference &amp; Detection Workbench</span>
+            </div>
+
+            <div class="metric-strip">
+                <div class="metric-cell">
+                    <div class="kpi-label">Reference entries</div>
+                    <div class="kpi-num" id="pl-kpi-total">0</div>
+                    <div class="kpi-sub">Indexed test vectors</div>
                 </div>
-                <div class="card" style="flex:1">
-                    <table class="table">
-                        <thead>
-                            <tr><th>ID</th><th>Name</th><th>Risk</th><th></th></tr>
-                        </thead>
-                        <tbody id="payload-table-body">
-                            <tr><td colspan="4" class="empty-state">Select a category</td></tr>
-                        </tbody>
-                    </table>
+                <div class="metric-cell">
+                    <div class="kpi-label">Categories</div>
+                    <div class="kpi-num" id="pl-kpi-cats">0</div>
+                    <div class="kpi-sub">OWASP classes</div>
+                </div>
+                <div class="metric-cell">
+                    <div class="kpi-label">Critical / High</div>
+                    <div class="kpi-num" id="pl-kpi-high">0</div>
+                    <div class="kpi-sub">Priority detection rules</div>
+                </div>
+                <div class="metric-cell">
+                    <div class="kpi-label">Visible</div>
+                    <div class="kpi-num" id="pl-kpi-shown">0</div>
+                    <div class="kpi-sub">Matching current filter</div>
                 </div>
             </div>
 
-            <!-- Payload Detail Modal -->
+            <!-- URL Parameter Matcher -->
+            <div class="card">
+                <div class="card-header"><h2>URL parameter matcher</h2></div>
+                <div class="card-body">
+                    <p class="muted-desc">Paste an authorized target URL with query parameters to identify which vulnerability test classes and WAF rules apply to its parameter names.</p>
+                    <div class="row-inline">
+                        <input type="url" id="pl-url-suggest-input" class="filter-search mono-input" placeholder="https://staging.example.com/search?q=test&amp;redirect=/home&amp;file=report.pdf">
+                        <button id="pl-url-suggest-btn" class="btn-primary" type="button">Match parameters</button>
+                        <button id="pl-url-reset-btn" class="btn-ghost" type="button">Reset</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Reference Catalog -->
+            <div class="card">
+                <div class="filter-toolbar">
+                    <input type="text" id="payload-search" class="filter-search" placeholder="Search by name, id, parameter, or category...">
+                    <div class="row-inline payload-cats" style="gap:6px">
+                        <button class="pill-btn cat-btn active" data-cat="all" type="button">All</button>
+                        <button class="pill-btn cat-btn" data-cat="XSS" type="button">XSS</button>
+                        <button class="pill-btn cat-btn" data-cat="SQLi" type="button">SQLi</button>
+                        <button class="pill-btn cat-btn" data-cat="SSRF" type="button">SSRF</button>
+                        <button class="pill-btn cat-btn" data-cat="LFI" type="button">LFI</button>
+                        <button class="pill-btn cat-btn" data-cat="RCE" type="button">RCE</button>
+                        <button class="pill-btn cat-btn" data-cat="XXE" type="button">XXE</button>
+                    </div>
+                    <select id="payload-risk-filter" class="select-small">
+                        <option value="all">All risks</option>
+                        <option value="critical">Critical</option>
+                        <option value="high">High</option>
+                        <option value="medium">Medium</option>
+                    </select>
+                </div>
+                <table class="table">
+                    <thead>
+                        <tr><th>ID</th><th>Name</th><th>Category</th><th>Risk</th><th>Target params</th><th>Actions</th></tr>
+                    </thead>
+                    <tbody id="payload-table-body">
+                        <tr><td colspan="6" class="empty-state">Loading reference library...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Encoding / Decoding Workbench (Blue Team Log & WAF Inspection Utility) -->
+            <div class="card">
+                <div class="card-header">
+                    <h2>Encoding &amp; decoding workbench</h2>
+                    <span class="status-pill">Log &amp; WAF inspection utility</span>
+                </div>
+                <div class="card-body">
+                    <div class="row-inline mb-12">
+                        <textarea id="codec-input" class="input mono-input" style="flex:1;height:78px" placeholder="Paste raw or encoded string (URL, Base64, HTML entities)..."></textarea>
+                        <textarea id="codec-output" class="input mono-input" style="flex:1;height:78px" placeholder="Transformed output..." readonly></textarea>
+                    </div>
+                    <div class="row-inline">
+                        <button class="pill-btn" data-codec="url-enc" type="button">URL encode</button>
+                        <button class="pill-btn" data-codec="url-dec" type="button">URL decode</button>
+                        <button class="pill-btn" data-codec="b64-enc" type="button">Base64 encode</button>
+                        <button class="pill-btn" data-codec="b64-dec" type="button">Base64 decode</button>
+                        <button class="pill-btn" data-codec="html-enc" type="button">HTML escape</button>
+                        <button class="pill-btn" data-codec="html-dec" type="button">HTML unescape</button>
+                        <button class="btn-ghost" id="codec-copy-btn" type="button">Copy output</button>
+                    </div>
+                </div>
+            </div>
+
             <div id="payload-modal" class="modal hidden">
                 <div class="modal-backdrop"></div>
                 <div class="modal-content">
                     <div class="modal-header">
                         <h3 id="pm-title">Payload Details</h3>
-                        <button class="btn-icon" id="close-payload-modal"><i class="fa-solid fa-xmark"></i></button>
+                        <button class="btn-icon" id="close-payload-modal">&times;</button>
                     </div>
                     <div class="modal-body">
-                        <label class="field-label">Payload</label>
+                        <label class="field-label">Reference Vector</label>
                         <pre class="code-block" id="pm-payload"></pre>
                         <div class="detail-row">
                             <div><label class="field-label">Risk</label><div id="pm-risk" class="badge"></div></div>
                             <div><label class="field-label">Target Params</label><div id="pm-params" class="mono-text"></div></div>
                         </div>
-                        <label class="field-label">Execution Guide</label>
+                        <label class="field-label">Reference Guide</label>
                         <p id="pm-guide" class="detail-text"></p>
-                        <label class="field-label">Evasion Tips</label>
+                        <label class="field-label">Detection &amp; Filter Notes</label>
                         <p id="pm-evasion" class="detail-text"></p>
-                        <button id="pm-copy-btn" class="btn-primary" style="width:100%; margin-top:16px">
-                            <i class="fa-solid fa-copy"></i> Copy Payload
-                        </button>
+                        <div class="row-inline mt-12">
+                            <button id="pm-copy-btn" class="btn-primary" style="flex:1">Copy Vector</button>
+                            <button id="pm-waf-btn" class="btn-ghost" style="flex:1" type="button">Generate WAF / Sigma Rule</button>
+                        </div>
                     </div>
                 </div>
             </div>
         </div>
 
-        <!-- ============ BLUE TEAM VIEW ============ -->
+        <!-- ============ ENGAGEMENTS VIEW ============ -->
+        <div id="engagements-view" class="view">
+            <div class="view-header">
+                <h1>Engagements</h1>
+                <button id="eng-refresh-btn" class="btn-ghost" type="button">Refresh</button>
+            </div>
+            <div class="card">
+                <div class="card-header"><h2>New authorized engagement</h2></div>
+                <div class="card-body">
+                    <div class="row-inline">
+                        <input type="text" id="eng-name" class="input" style="max-width:240px" placeholder="Engagement name">
+                        <input type="text" id="eng-domains" class="input mono-input" style="flex:1" placeholder="Allowed domains (comma-separated, e.g. example.com, *.staging.example.com)">
+                        <button id="eng-create-btn" class="btn-primary" type="button">Create</button>
+                    </div>
+                </div>
+            </div>
+            <div class="card">
+                <table class="table">
+                    <thead><tr><th>ID</th><th>Name</th><th>Phase</th><th>Scope</th><th>Findings</th></tr></thead>
+                    <tbody id="engagements-list">
+                        <tr><td colspan="5" class="empty-state">No engagements stored yet.</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- ============ MITRE ATT&CK MATRIX VIEW ============ -->
+        <div id="mitre-view" class="view">
+            <div class="view-header">
+                <h1>MITRE ATT&amp;CK Coverage Matrix</h1>
+                <button id="mitre-refresh-btn" class="btn-ghost" type="button">Refresh</button>
+            </div>
+            <div class="metric-strip">
+                <div class="metric-cell">
+                    <div class="kpi-label">ATT&amp;CK tactics</div>
+                    <div class="kpi-num" id="mitre-tactics-count">0</div>
+                    <div class="kpi-sub">Enterprise matrix</div>
+                </div>
+                <div class="metric-cell">
+                    <div class="kpi-label">Mapped rules</div>
+                    <div class="kpi-num" id="mitre-rules-count">0</div>
+                    <div class="kpi-sub">Vulnerability-to-technique</div>
+                </div>
+                <div class="metric-cell">
+                    <div class="kpi-label">Observed hits</div>
+                    <div class="kpi-num" id="mitre-hits-count">0</div>
+                    <div class="kpi-sub">Across persisted scans</div>
+                </div>
+                <div class="metric-cell">
+                    <div class="kpi-label">Scans analyzed</div>
+                    <div class="kpi-num" id="mitre-scans-count">0</div>
+                    <div class="kpi-sub">Local history store</div>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-header"><h2>Enterprise ATT&amp;CK tactics</h2></div>
+                <div class="card-body">
+                    <div id="mitre-tactics-grid" class="owasp-grid"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ============ BLUE TEAM WORKBENCH VIEW ============ -->
         <div id="blueteam-view" class="view">
-            <div class="view-header"><h1>Blue Team</h1></div>
-
-            <!-- IOC Checker -->
-            <div class="card">
-                <div class="card-header"><h2><i class="fa-solid fa-search" style="opacity:0.4;margin-right:6px"></i>IOC Checker</h2></div>
-                <div class="card-body">
-                    <p style="font-size:12px;color:var(--text-3);margin-bottom:12px">Check IPs, domains, or file hashes against AbuseIPDB, AlienVault OTX, and local blocklists.</p>
-                    <div style="display:flex;gap:8px;margin-bottom:16px">
-                        <div class="target-input-wrap" style="flex:1">
-                            <i class="fa-solid fa-fingerprint"></i>
-                            <input type="text" id="ioc-input" placeholder="IP, domain, or hash (e.g. 203.0.113.50)" autocomplete="off">
-                        </div>
-                        <button id="ioc-check-btn" class="btn-primary"><i class="fa-solid fa-search"></i> Check</button>
-                    </div>
-                    <div id="ioc-result" style="display:none">
-                        <div id="ioc-result-content"></div>
-                    </div>
-                    <!-- Bulk check -->
-                    <details style="margin-top:12px">
-                        <summary style="font-size:12px;color:var(--text-3);cursor:pointer">Bulk Check (one per line, max 50)</summary>
-                        <textarea id="ioc-bulk-input" class="input" style="margin-top:8px;height:100px;font-family:var(--mono);font-size:11px" placeholder="8.8.8.8&#10;evil.com&#10;44d88612fea8a8f36de82e1278abb02f"></textarea>
-                        <button id="ioc-bulk-btn" class="btn-ghost" style="margin-top:8px">Check All</button>
-                    </details>
-                    <div id="ioc-bulk-results" style="margin-top:12px"></div>
-                </div>
+            <div class="view-header">
+                <h1>Blue Team Workbench</h1>
+                <span class="status-pill ok">DEFENSIVE · ALWAYS FREE</span>
             </div>
 
-            <!-- Hardening Analyzer -->
-            <div class="card">
-                <div class="card-header"><h2><i class="fa-solid fa-lock" style="opacity:0.4;margin-right:6px"></i>Hardening Analyzer</h2></div>
-                <div class="card-body">
-                    <p style="font-size:12px;color:var(--text-3);margin-bottom:12px">Assess security headers, TLS configuration, DNS records (SPF/DMARC), and cookie flags.</p>
-                    <div style="display:flex;gap:8px;margin-bottom:16px">
-                        <div class="target-input-wrap" style="flex:1">
-                            <i class="fa-solid fa-globe"></i>
-                            <input type="url" id="hardening-url" placeholder="https://example.com" autocomplete="off">
+            <div class="subtabs" id="bt-subtabs">
+                <button class="subtab-btn active" data-subtab="bt-hardening" type="button">Hardening</button>
+                <button class="subtab-btn" data-subtab="bt-sast" type="button">SAST &amp; IaC</button>
+                <button class="subtab-btn" data-subtab="bt-logs" type="button">Log Analyzer</button>
+                <button class="subtab-btn" data-subtab="bt-ioc" type="button">IOC Lookup</button>
+                <button class="subtab-btn" data-subtab="bt-kev" type="button">2026 KEV Intel</button>
+                <button class="subtab-btn" data-subtab="bt-rules" type="button">SIEM / WAF Rules</button>
+                <button class="subtab-btn" data-subtab="bt-vault" type="button">Evidence Vault</button>
+                <button class="subtab-btn" data-subtab="bt-incidents" type="button">Incidents</button>
+            </div>
+
+            <!-- Subtab 1: Hardening -->
+            <div id="bt-hardening" class="subtab-panel active">
+                <div class="card">
+                    <div class="card-header"><h2>Active Defensive Hardening Analyzer</h2></div>
+                    <div class="card-body">
+                        <p class="muted-desc">Audits HTTP security headers, TLS, HTTP→HTTPS redirect, Subresource Integrity (SRI), DNS SPF/DMARC/CAA, cookie flags, and RFC 9116 security.txt.</p>
+                        <div class="row-inline mb-12">
+                            <div class="target-input-wrap" style="flex:1">
+                                <input type="url" id="hardening-url" placeholder="https://example.com" autocomplete="off">
+                            </div>
+                            <button id="hardening-btn" class="btn-primary">Analyze</button>
                         </div>
-                        <button id="hardening-btn" class="btn-primary"><i class="fa-solid fa-shield-halved"></i> Analyze</button>
-                    </div>
-                    <div id="hardening-result" style="display:none">
-                        <div id="hardening-score" class="stats-row" style="margin-bottom:12px"></div>
-                        <div id="hardening-checks"></div>
+                        <div id="hardening-result" style="display:none">
+                            <div id="hardening-score" class="stats-row mb-12"></div>
+                            <div id="hardening-checks"></div>
+                        </div>
                     </div>
                 </div>
             </div>
 
-            <!-- Incident Tracker -->
-            <div class="card">
-                <div class="card-header">
-                    <h2><i class="fa-solid fa-list-check" style="opacity:0.4;margin-right:6px"></i>Incidents</h2>
-                    <button id="incident-create-btn" class="btn-primary" style="padding:6px 14px"><i class="fa-solid fa-plus"></i> New</button>
+            <!-- Subtab 2: SAST & IaC -->
+            <div id="bt-sast" class="subtab-panel">
+                <div class="card">
+                    <div class="card-header"><h2>SAST, Secrets &amp; IaC Code Audit</h2></div>
+                    <div class="card-body">
+                        <p class="muted-desc">Deterministic Python AST taint tracking, high-entropy secret detection, Dockerfile/Kubernetes/Terraform IaC checks, and installed 3rd-party tools (Trivy, Gitleaks).</p>
+                        <div class="row-inline mb-12">
+                            <div class="target-input-wrap" style="flex:1">
+                                <input type="text" id="sast-path" placeholder="/path/to/project" autocomplete="off">
+                            </div>
+                            <button id="sast-run-btn" class="btn-primary">Audit Code</button>
+                        </div>
+                        <div id="sast-results" style="display:none"></div>
+                    </div>
                 </div>
-                <div id="incident-stats" style="padding:12px 20px;border-bottom:1px solid var(--border)"></div>
-                <div id="incident-list" style="padding:16px">
-                    <div class="empty-state">No incidents yet. Create one from a scan finding or manually.</div>
+            </div>
+
+            <!-- Subtab 3: Log Analyzer -->
+            <div id="bt-logs" class="subtab-panel">
+                <div class="card">
+                    <div class="card-header"><h2>Web Access Log Threat Analyzer</h2></div>
+                    <div class="card-body">
+                        <p class="muted-desc">Paste Apache/Nginx Combined or JSON access logs to detect SQLi, XSS, LFI, SSRF, scanner bots, and brute-force IPs — with auto-generated Nginx/UFW block rules.</p>
+                        <textarea id="log-analyze-input" class="input mono-input mb-12" style="height:120px" placeholder='203.0.113.50 - - [09/Dec/2026:02:10:00 +0000] "GET /login?id=1%20UNION%20SELECT%201,2 HTTP/1.1" 403 512 "-" "sqlmap/1.8"'></textarea>
+                        <button id="log-analyze-btn" class="btn-primary">Analyze Logs</button>
+                        <div id="log-analyze-results" style="display:none" class="mt-12"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Subtab 4: IOC Lookup -->
+            <div id="bt-ioc" class="subtab-panel">
+                <div class="card">
+                    <div class="card-header"><h2>Threat Intel IOC Checker</h2></div>
+                    <div class="card-body">
+                        <p class="muted-desc">Check IPs, domains, or file hashes against AbuseIPDB, AlienVault OTX, and local blocklists.</p>
+                        <div class="row-inline mb-12">
+                            <div class="target-input-wrap" style="flex:1">
+                                <input type="text" id="ioc-input" placeholder="IP, domain, or hash (e.g. 203.0.113.50)" autocomplete="off">
+                            </div>
+                            <button id="ioc-check-btn" class="btn-primary">Check</button>
+                        </div>
+                        <div id="ioc-result" style="display:none"><div id="ioc-result-content"></div></div>
+                        <details class="mt-12">
+                            <summary class="muted-desc" style="cursor:pointer">Bulk Check (one per line, max 50)</summary>
+                            <textarea id="ioc-bulk-input" class="input mono-input mt-12" style="height:100px" placeholder="8.8.8.8&#10;example.com"></textarea>
+                            <button id="ioc-bulk-btn" class="btn-ghost mt-12">Check All</button>
+                        </details>
+                        <div id="ioc-bulk-results" class="mt-12"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Subtab: 2026 KEV Intel -->
+            <div id="bt-kev" class="subtab-panel">
+                <div class="card">
+                    <div class="card-header">
+                        <h2>CISA KEV 2025–2026 Server Advisory Matcher (BOD 26-04)</h2>
+                        <button id="bt-kev-sync-btn" class="btn-ghost" type="button">Sync Live CISA Feed</button>
+                    </div>
+                    <div class="card-body">
+                        <p class="muted-desc">Enter comma-separated server headers, frameworks, or edge appliances to passively match against known exploited 2025–2026 CVEs and generate BOD 26-04 triage checklists.</p>
+                        <div class="row-inline mb-12">
+                            <input type="text" id="bt-kev-input" class="input mono-input" style="flex:1" placeholder="FortiOS 7.4, Next.js 14.2, Ivanti Connect Secure, Apache Roller">
+                            <button id="bt-kev-match-btn" class="btn-primary" type="button">Match Technologies</button>
+                        </div>
+                        <div id="bt-kev-results" class="kev-list"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Subtab 5: SIEM / WAF Rules -->
+            <div id="bt-rules" class="subtab-panel">
+                <div class="card">
+                    <div class="card-header">
+                        <h2>Sigma SIEM, ModSecurity WAF &amp; Nginx Rule Generator</h2>
+                        <button id="bt-rules-gen-btn" class="btn-primary" type="button">Generate From Selected Categories</button>
+                    </div>
+                    <div class="card-body">
+                        <p class="muted-desc">Generate production-ready Sigma YAML SIEM rules, ModSecurity WAF blocking rules, and Nginx hardening configs from scan findings or selected vulnerability classes.</p>
+                        <div class="row-inline mb-12">
+                            <label><input type="checkbox" class="rule-cat-cb" value="CWE-89" checked> SQLi</label>
+                            <label><input type="checkbox" class="rule-cat-cb" value="CWE-79" checked> XSS</label>
+                            <label><input type="checkbox" class="rule-cat-cb" value="CWE-22" checked> Path Traversal</label>
+                            <label><input type="checkbox" class="rule-cat-cb" value="CWE-78"> Command Injection</label>
+                            <label><input type="checkbox" class="rule-cat-cb" value="CWE-918" checked> SSRF</label>
+                            <label><input type="checkbox" class="rule-cat-cb" value="CWE-942"> CORS</label>
+                        </div>
+                        <div id="bt-rules-output" class="hidden">
+                            <div class="field"><label class="field-label">Sigma SIEM Rules (YAML)</label><pre id="rules-sigma-out" class="code-surface"></pre></div>
+                            <div class="field"><label class="field-label">ModSecurity WAF Rules</label><pre id="rules-modsec-out" class="code-surface"></pre></div>
+                            <div class="field"><label class="field-label">Nginx Hardening Snippet</label><pre id="rules-nginx-out" class="code-surface"></pre></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Subtab 6: Evidence Vault -->
+            <div id="bt-vault" class="subtab-panel">
+                <div class="card">
+                    <div class="card-header">
+                        <h2>SHA-256 Tamper-Evident Evidence Vault</h2>
+                        <button id="vault-refresh-btn" class="btn-ghost" type="button">Refresh</button>
+                    </div>
+                    <div class="card-body">
+                        <p class="muted-desc">Store immutable SHA-256 content-addressed evidence with automatic secret redaction and cryptographic integrity verification.</p>
+                        <div class="row-inline mb-12">
+                            <input type="text" id="vault-source-input" class="input" style="max-width:220px" placeholder="Source (e.g. headers_scanner)">
+                            <input type="text" id="vault-content-input" class="input mono-input" style="flex:1" placeholder="Evidence text or HTTP response snippet...">
+                            <button id="vault-store-btn" class="btn-primary" type="button">Store Evidence</button>
+                        </div>
+                        <div id="vault-list"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Subtab 7: Incidents -->
+            <div id="bt-incidents" class="subtab-panel">
+                <div class="card">
+                    <div class="card-header">
+                        <h2>Incident Tracker</h2>
+                        <button id="incident-create-btn" class="btn-primary">New Incident</button>
+                    </div>
+                    <div id="incident-stats" style="padding:12px 20px;border-bottom:1px solid var(--border)"></div>
+                    <div id="incident-list" style="padding:16px">
+                        <div class="empty-state">No incidents yet. Create one from a scan finding or manually.</div>
+                    </div>
                 </div>
             </div>
 
@@ -379,7 +783,7 @@
                 <div class="modal-content">
                     <div class="modal-header">
                         <h3>New Incident</h3>
-                        <button class="btn-icon" id="close-incident-modal"><i class="fa-solid fa-xmark"></i></button>
+                        <button class="btn-icon" id="close-incident-modal">&times;</button>
                     </div>
                     <div class="modal-body">
                         <div class="field"><label class="field-label">Title</label><input type="text" id="inc-title" class="input" placeholder="e.g. SQL Injection on /api/users"></div>
@@ -407,7 +811,7 @@
                             </div>
                         </div>
                         <div class="field"><label class="field-label">Tags (comma separated)</label><input type="text" id="inc-tags" class="input" placeholder="web, production, urgent"></div>
-                        <button id="inc-submit" class="btn-primary" style="width:100%;margin-top:8px">Create Incident</button>
+                        <button id="inc-submit" class="btn-primary mt-12" style="width:100%">Create Incident</button>
                     </div>
                 </div>
             </div>
@@ -415,23 +819,14 @@
 
         <!-- ============ SETTINGS VIEW ============ -->
         <div id="settings-view" class="view">
-            <div class="view-header"><h1>Settings</h1></div>
+            <div class="view-header"><h1>Settings &amp; Licensing</h1></div>
             <div class="settings-grid">
                 <div class="card">
                     <div class="card-header"><h2>Network</h2></div>
                     <div class="card-body">
-                        <div class="field">
-                            <label class="field-label">Request Timeout (seconds)</label>
-                            <input type="number" id="config-timeout" value="30" class="input">
-                        </div>
-                        <div class="field">
-                            <label class="field-label">Rate Limit (req/sec)</label>
-                            <input type="number" id="config-rate-limit" value="10" class="input">
-                        </div>
-                        <div class="field">
-                            <label class="field-label">Concurrency: <span id="concurrent-value">10</span></label>
-                            <input type="range" id="config-concurrent" min="1" max="50" value="10" class="range">
-                        </div>
+                        <div class="field"><label class="field-label">Request Timeout (seconds)</label><input type="number" id="config-timeout" value="30" class="input"></div>
+                        <div class="field"><label class="field-label">Rate Limit (req/sec)</label><input type="number" id="config-rate-limit" value="10" class="input"></div>
+                        <div class="field"><label class="field-label">Concurrency: <span id="concurrent-value">10</span></label><input type="range" id="config-concurrent" min="1" max="50" value="10" class="range"></div>
                         <button id="save-config-btn" class="btn-primary" style="width:100%">Save</button>
                     </div>
                 </div>
@@ -441,9 +836,26 @@
                         <div class="toggle-row">
                             <div>
                                 <div class="toggle-label">SSL Verification</div>
-                                <div class="toggle-desc">Verify TLS certificates</div>
+                                <div class="toggle-desc">Verify TLS certificates on scan requests</div>
                             </div>
                             <div id="ssl-toggle" class="toggle"></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="card" style="grid-column: 1/-1">
+                    <div class="card-header">
+                        <h2>Offensive License (Ed25519 Authority)</h2>
+                        <span id="license-status-badge" class="status-pill">Checking...</span>
+                    </div>
+                    <div class="card-body">
+                        <div id="license-details" class="muted-desc">Defensive &amp; Blue Team modules are free. Active offensive assessment modules require a signed Ed25519 license.</div>
+                        <div class="field">
+                            <label class="field-label">License Token (SENTINEL-LIC-V1...)</label>
+                            <textarea id="license-token-input" class="input mono-input" style="height:68px" placeholder="Paste SENTINEL-LIC-V1.<payload>.<signature> token..."></textarea>
+                        </div>
+                        <div class="row-inline">
+                            <button id="activate-license-btn" class="btn-primary">Activate License</button>
+                            <button id="deactivate-license-btn" class="btn-ghost">Deactivate</button>
                         </div>
                     </div>
                 </div>
@@ -452,7 +864,7 @@
                     <div class="info-grid">
                         <div class="info-item"><div class="info-label">Version</div><div class="info-value">6.1.0</div></div>
                         <div class="info-item"><div class="info-label">Modules</div><div class="info-value" id="settings-module-count">—</div></div>
-                        <div class="info-item"><div class="info-label">Standard</div><div class="info-value">OWASP 2025</div></div>
+                        <div class="info-item"><div class="info-label">Standard</div><div class="info-value">OWASP 2025/2026 · LLM · KEV</div></div>
                         <div class="info-item"><div class="info-label">AI Engine</div><div class="info-value" id="ai-engine-status">Checking...</div></div>
                     </div>
                 </div>
@@ -460,9 +872,22 @@
         </div>
     </main>
 
-    <!-- Toast Container -->
-    <div id="toast-container" class="toast-container"></div>
+    <!-- ⌘K Quick Command Palette Modal -->
+    <div id="cmd-palette-modal" class="modal hidden">
+        <div class="modal-backdrop"></div>
+        <div class="modal-content" style="max-width:520px">
+            <div class="modal-header">
+                <h3>Quick Jump</h3>
+                <button class="btn-icon" id="close-cmd-palette">&times;</button>
+            </div>
+            <div class="modal-body">
+                <input type="text" id="cmd-palette-input" class="input" placeholder="Type a view or action (e.g. Blue Team, SAST, Diff, License)...">
+                <div class="cmd-list" id="cmd-palette-list"></div>
+            </div>
+        </div>
+    </div>
 
+    <div id="toast-container" class="toast-container"></div>
     <script src="/static/js/main.js"></script>
 </body>
 </html>

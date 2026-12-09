@@ -16,7 +16,7 @@ from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeEl
 from rich.prompt import Confirm, Prompt
 
 from sentinel_dast.core.config import Config
-from sentinel_dast.core.exceptions import ConfigurationError
+from sentinel_dast.core.exceptions import ConfigurationError, LicenseError
 
 from .display import console, show_banner, show_ethical_warning, show_module_menu, show_scan_info, show_scan_results
 
@@ -87,6 +87,15 @@ def validate_url(url: str) -> bool:
 )
 @click.option("--rate-limit", type=click.FloatRange(0.1, 100), default=None, help="Requests per second (0.1-100).")
 @click.option("--config", "-c", help="Path to configuration file")
+@click.option(
+    "--license-key", envvar="SENTINEL_LICENSE_KEY", default=None, help="Offensive license token for active modules"
+)
+@click.option(
+    "--license-file",
+    type=click.Path(dir_okay=False, exists=True),
+    default=None,
+    help="Path to offensive license file (.lic)",
+)
 @click.option("--interactive/--no-interactive", "-i", default=True, help="Run in interactive mode")
 @click.option("--fast/--no-fast", help="Fast scan mode (reduced payloads)")
 @click.option("--verbose/--no-verbose", "-v", help="Verbose output")
@@ -100,6 +109,8 @@ def main(
     json_summary: str | None,
     rate_limit: float | None,
     config: str | None,
+    license_key: str | None,
+    license_file: str | None,
     interactive: bool,
     fast: bool,
     verbose: bool,
@@ -167,7 +178,10 @@ def main(
 
         # Initialize scanner
         try:
-            scanner = ScannerEngine(config_obj)
+            from sentinel_dast.core.security.licensing import LicenseManager
+
+            lic_manager = LicenseManager(license_token=license_key, license_file=license_file)
+            scanner = ScannerEngine(config_obj, license_manager=lic_manager)
             scanner.scope_domains = list(scope)
         except Exception as e:
             console.print(Panel(f"[bold red]Failed to initialize scanner: {e}[/bold red]", border_style="red"))
@@ -257,6 +271,18 @@ def main(
                             )
                         )
 
+            except LicenseError as e:
+                console.print(
+                    Panel(
+                        f"[bold red]{e.message}[/bold red]\n\n"
+                        "[yellow]Active/offensive modules require a signed license issued to an authorized cybersecurity professional.[/yellow]\n"
+                        "[cyan]Defensive/Blue Team profiles (--profile bounty|recon|config) work without a license.[/cyan]\n"
+                        "[cyan]Activate a license with:[/cyan] sentinel-license activate <TOKEN>",
+                        title="[bold red]OFFENSIVE LICENSE REQUIRED[/bold red]",
+                        border_style="red",
+                    )
+                )
+                sys.exit(2)
             except Exception as e:
                 console.print(
                     Panel(

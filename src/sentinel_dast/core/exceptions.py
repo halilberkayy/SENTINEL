@@ -79,6 +79,18 @@ class ReportError(ScannerException):
     pass
 
 
+class LicenseError(ScannerException):
+    """
+    Licensing and offensive authorization errors.
+
+    Raised when an active/offensive assessment module or tool is invoked
+    without a valid, cryptographically signed license for an authorized
+    cybersecurity professional.
+    """
+
+    pass
+
+
 class PayloadError(ScannerException):
     """
     Payload related errors.

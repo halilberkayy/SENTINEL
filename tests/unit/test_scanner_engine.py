@@ -49,7 +49,7 @@ class TestModuleRegistry:
     """Test lazy module loading registry."""
 
     def test_registry_has_all_modules(self):
-        assert len(MODULE_REGISTRY) == 48
+        assert len(MODULE_REGISTRY) == 52
 
     def test_removed_stubs_are_not_registered(self):
         removed = {

@@ -29,6 +29,7 @@ class NiktoScanner(BaseScanner):
         parsed = urlparse(url)
         if not parsed.scheme:
             url = f"http://{url}"
+            parsed = urlparse(url)
 
         runner = StreamingCommandRunner(timeout=600)
 
@@ -39,7 +40,7 @@ class NiktoScanner(BaseScanner):
         vulnerabilities = []
 
         try:
-            args = ["-h", url, "-Format", "csv", "-nointeractive", "-Tuning", "x6789abc"]
+            args = ["-h", url, "-nointeractive", "-Tuning", "x6789abc"]
             if parsed.scheme == "https":
                 args.append("-ssl")
 

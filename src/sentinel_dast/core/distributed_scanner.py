@@ -6,11 +6,15 @@ Enables distributed vulnerability scanning across multiple workers.
 import asyncio
 import contextlib
 import logging
+import os
+import time
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
+
+import aiohttp
 
 logger = logging.getLogger(__name__)
 
@@ -297,17 +301,44 @@ class DistributedScanner:
             asyncio.create_task(self._send_to_remote_worker(worker, job))
 
     async def _execute_local_job(self, worker: Worker, job: ScanJob):
-        """Execute a job locally."""
+        """Execute a scan job locally using ScannerEngine."""
+        started = time.monotonic()
         try:
-            if self.scanner_engine:
-                # Run actual scan
-                results = await self.scanner_engine.scan(job.target_url, modules=job.modules)
-                await self.job_queue.complete_job(job.id, results)
+            engine = self.scanner_engine
+            if engine is None:
+                from .config import Config
+                from .scanner_engine import ScannerEngine
+
+                engine = ScannerEngine(Config())
+
+            # Support both real ScannerEngine.scan_target() and custom injected engines
+            if hasattr(engine, "scan_target"):
+                raw_results = await engine.scan_target(job.target_url, module_names=job.modules)
+                vulnerabilities = []
+                module_results = []
+                for r in raw_results:
+                    vulns = getattr(r, "vulnerabilities", []) or []
+                    vulnerabilities.extend(vulns)
+                    module_results.append(
+                        {
+                            "module": getattr(r, "module_name", "unknown"),
+                            "status": getattr(r, "status", "Completed"),
+                            "vulnerabilities": vulns,
+                        }
+                    )
+                results = {
+                    "status": "completed",
+                    "target": job.target_url,
+                    "worker": worker.id,
+                    "modules": job.modules,
+                    "module_results": module_results,
+                    "vulnerabilities": vulnerabilities,
+                    "scan_time": round(time.monotonic() - started, 3),
+                }
             else:
-                # Simulated scan for testing
-                await asyncio.sleep(2)
-                results = {"status": "completed", "target": job.target_url, "vulnerabilities": [], "scan_time": 2.0}
-                await self.job_queue.complete_job(job.id, results)
+                results = await engine.scan(job.target_url, modules=job.modules)
+
+            await self.job_queue.complete_job(job.id, results)
 
         except Exception as e:
             await self.job_queue.fail_job(job.id, str(e))
@@ -315,13 +346,37 @@ class DistributedScanner:
             await self.worker_manager.complete_job(worker.id)
 
     async def _send_to_remote_worker(self, worker: Worker, job: ScanJob):
-        """Send job to remote worker."""
-        # In production, this would make HTTP/gRPC call to remote worker
-        # For now, simulate remote execution
+        """Dispatch a scan job to a remote worker node over HTTP."""
+        endpoint = f"{worker.address.rstrip('/')}/api/v1/worker/execute"
+        payload = {
+            "job_id": job.id,
+            "target_url": job.target_url,
+            "modules": job.modules,
+            "priority": job.priority,
+        }
+        headers = {"Content-Type": "application/json"}
+        worker_token = os.getenv("SENTINEL_WORKER_TOKEN", "").strip()
+        if worker_token:
+            headers["Authorization"] = f"Bearer {worker_token}"
+
+        timeout_seconds = int(os.getenv("SENTINEL_WORKER_TIMEOUT", "600"))
+        timeout = aiohttp.ClientTimeout(total=timeout_seconds)
+
         try:
-            await asyncio.sleep(3)  # Simulated remote execution
-            results = {"status": "completed", "target": job.target_url, "worker": worker.id, "vulnerabilities": []}
-            await self.job_queue.complete_job(job.id, results)
+            async with (
+                aiohttp.ClientSession(timeout=timeout) as session,
+                session.post(endpoint, json=payload, headers=headers) as resp,
+            ):
+                if resp.status >= 400:
+                    body = await resp.text()
+                    raise RuntimeError(f"Remote worker {worker.id} returned HTTP {resp.status}: {body[:300]}")
+                results = await resp.json()
+                if not isinstance(results, dict):
+                    raise RuntimeError(f"Remote worker {worker.id} returned invalid JSON payload")
+                results.setdefault("worker", worker.id)
+                results.setdefault("target", job.target_url)
+                results.setdefault("status", "completed")
+                await self.job_queue.complete_job(job.id, results)
         except Exception as e:
             await self.job_queue.fail_job(job.id, str(e))
         finally:

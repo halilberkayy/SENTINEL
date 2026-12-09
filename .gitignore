@@ -16,6 +16,9 @@ venv/
 *.sqlite3
 *.pem
 *.key
+*.lic
+config/issued_licenses.json
+!config/license_public.pem
 
 output/
 logs/

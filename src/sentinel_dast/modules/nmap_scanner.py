@@ -44,8 +44,10 @@ class NmapScanner(BaseScanner):
             "aggressive": "-A -T4 -p-",
         }
 
-    async def scan(self, url: str, progress_callback: Callable | None = None) -> dict[str, Any]:
-        """Execute Nmap scan against target."""
+    async def scan(self, url: str, progress_callback: Callable | None = None, profile: str = "quick") -> dict[str, Any]:
+        """Execute Nmap scan against target using the selected profile."""
+        import shlex
+
         from ..utils.command_runner import ExternalCommandRunner
 
         parsed = urlparse(url)
@@ -71,10 +73,11 @@ class NmapScanner(BaseScanner):
         scan_results = {}
 
         try:
-            # Phase 1: Quick service detection
-            self._update_progress(progress_callback, 20, "Running service detection")
+            # Phase 1: Service detection using selected profile
+            self._update_progress(progress_callback, 20, f"Running Nmap ({profile} profile)")
 
-            quick_args = ["-sV", "-T4", "--top-ports", "100", "-oX", "-", hostname]  # XML output to stdout
+            profile_flags = shlex.split(self.scan_profiles.get(profile, self.scan_profiles["quick"]))
+            quick_args = [*profile_flags, "-oX", "-", hostname]  # XML output to stdout
 
             result = await runner.run_tool("nmap", quick_args)
 
