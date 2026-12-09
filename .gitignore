@@ -17,8 +17,12 @@ venv/
 *.pem
 *.key
 *.lic
+*.pdf
 config/issued_licenses.json
-!config/license_public.pem
+config/revoked_licenses.json
+config/sentinel.lic
+config/license_private.pem
+docs/internal/
 
 output/
 logs/

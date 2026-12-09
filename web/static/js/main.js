@@ -198,8 +198,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 const tierBadge = mod.requires_license
                     ? (locked
-                        ? '<span style="margin-left:auto;font-size:10px;opacity:0.85" title="Offensive license required"><i class="fa-solid fa-lock"></i> PRO</span>'
-                        : '<span style="margin-left:auto;font-size:10px;color:var(--green)" title="Offensive license active"><i class="fa-solid fa-unlock"></i> PRO</span>')
+                        ? '<span style="margin-left:auto;font-size:10px;opacity:0.85" title="Signed license required"><i class="fa-solid fa-lock"></i> Licensed</span>'
+                        : '<span style="margin-left:auto;font-size:10px;color:var(--green)" title="License active"><i class="fa-solid fa-unlock"></i> Licensed</span>')
                     : '';
 
                 unit.innerHTML = `
@@ -1741,8 +1741,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const card = document.createElement('div');
             card.className = pb.locked ? 'playbook-card locked' : 'playbook-card';
             const badge = pb.requires_license
-                ? (pb.locked ? '<span class="status-pill warn">PRO · Locked</span>' : '<span class="status-pill ok">PRO · Licensed</span>')
-                : '<span class="status-pill ok">Defensive · Free</span>';
+                ? (pb.locked ? '<span class="status-pill warn">Licensed · Locked</span>' : '<span class="status-pill ok">Licensed · Active</span>')
+                : '<span class="status-pill ok">Core</span>';
             const stagesHtml = (pb.stages || []).map(st => `
                 <div class="pb-stage-row">
                     <span class="pb-stage-name">${escapeHtml(st.name)}</span>

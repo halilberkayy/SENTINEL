@@ -290,8 +290,8 @@ def status_cmd() -> None:
         table.add_row("Tier", str(st["tier"]))
         table.add_row("Expires", f"{st['expires_at']} ({st['days_remaining']} days remaining)")
         table.add_row("Allowed Domains", ", ".join(st["allowed_domains"]) or "Any authorized scope")
-    table.add_row("Defensive Modules (Free)", str(len(DEFENSIVE_MODULES)))
-    table.add_row("Offensive Modules (Licensed)", str(len(OFFENSIVE_MODULES)))
+    table.add_row("Core Modules (Defensive)", str(len(DEFENSIVE_MODULES)))
+    table.add_row("Licensed Modules (Active)", str(len(OFFENSIVE_MODULES)))
     console.print(table)
 
 

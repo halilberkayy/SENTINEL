@@ -49,9 +49,9 @@ def list_cmd() -> None:
 
     for pb in items:
         if pb["requires_license"]:
-            tier_cell = "[green]PRO (Licensed)[/green]" if not pb["locked"] else "[red]PRO (Locked)[/red]"
+            tier_cell = "[green]Licensed (Active)[/green]" if not pb["locked"] else "[red]Licensed (Locked)[/red]"
         else:
-            tier_cell = "[cyan]Defensive (Free)[/cyan]"
+            tier_cell = "[cyan]Core[/cyan]"
         table.add_row(pb["id"], pb["scenario"], str(len(pb["stages"])), str(pb["module_count"]), tier_cell)
 
     console.print(table)
@@ -70,7 +70,7 @@ def inspect_cmd(playbook_id: str) -> None:
         Panel(
             f"[bold white]{pb.name}[/bold white]\n"
             f"[dim]{pb.description}[/dim]\n\n"
-            f"Tier: {'Offensive (Ed25519 License Required)' if pb.requires_license else 'Defensive (Free)'}\n"
+            f"Tier: {'Licensed (Ed25519 License Required)' if pb.requires_license else 'Core (Defensive)'}\n"
             f"Estimated Time: {pb.estimated_time}\n"
             f"CLI Command: [cyan]{pb.cli_command()}[/cyan]",
             border_style="bright_black",

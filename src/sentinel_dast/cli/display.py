@@ -96,8 +96,8 @@ def show_module_menu() -> list[str]:
             tier_cell = "[cyan]Defensive[/cyan]"
             access_cell = "[green]Available[/green]"
         else:
-            tier_cell = "[red]Offensive[/red]"
-            access_cell = "[green]Licensed[/green]" if is_licensed else "[dim]Locked (PRO)[/dim]"
+            tier_cell = "[red]Licensed[/red]"
+            access_cell = "[green]Active[/green]" if is_licensed else "[dim]License Required[/dim]"
         table.add_row(str(idx), mid, tier_cell, access_cell)
 
     console.print(table)
