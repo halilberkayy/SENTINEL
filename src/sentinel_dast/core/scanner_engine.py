@@ -99,6 +99,18 @@ MODULE_REGISTRY: dict[str, tuple[str, str]] = {
     "ffuf_scanner": ("sentinel_dast.modules.ffuf_scanner", "FFufScanner"),
     "active_posture_scanner": ("sentinel_dast.modules.active_posture_scanner", "ActivePostureScanner"),
     "ai_surface_scanner": ("sentinel_dast.modules.ai_surface_scanner", "AISurfaceScanner"),
+    # Attack-surface additions: each one fills a gap the other engines cannot.
+    "nosqli_scanner": ("sentinel_dast.modules.nosqli_scanner", "NoSQLInjectionScanner"),
+    "crlf_scanner": ("sentinel_dast.modules.crlf_scanner", "CRLFScanner"),
+    "mass_assignment": ("sentinel_dast.modules.mass_assignment_scanner", "MassAssignmentScanner"),
+    "request_smuggling": ("sentinel_dast.modules.request_smuggling_scanner", "RequestSmugglingScanner"),
+    # Bug-bounty essentials.
+    "subdomain_takeover": ("sentinel_dast.modules.subdomain_takeover_scanner", "SubdomainTakeoverScanner"),
+    "idor_scanner": ("sentinel_dast.modules.idor_scanner", "IDORScanner"),
+    "blind_xss": ("sentinel_dast.modules.blind_xss_scanner", "BlindXSSScanner"),
+    "cache_poisoning": ("sentinel_dast.modules.cache_poisoning_scanner", "CachePoisoningScanner"),
+    "oauth_scanner": ("sentinel_dast.modules.oauth_scanner", "OAuthScanner"),
+    "email_security": ("sentinel_dast.modules.email_security_scanner", "EmailSecurityScanner"),
 }
 
 
@@ -134,9 +146,14 @@ class ScannerEngine:
         config: Config,
         enable_dynamic_discovery: bool = False,
         license_manager: LicenseManager | None = None,
+        auth_headers: dict[str, str] | None = None,
+        auth_cookies: dict[str, str] | None = None,
     ):
         self.config = config
         self.http_client = HTTPClient(config.network)
+        # Authenticated engagements: every module's requests carry these.
+        if auth_headers or auth_cookies:
+            self.http_client.set_auth_headers(auth_headers, auth_cookies)
         self.license_manager = license_manager or get_license_manager()
         self.scope_domains: list[str] = []
         self.semaphore = asyncio.Semaphore(config.scanner.concurrent_requests)
@@ -146,6 +163,8 @@ class ScannerEngine:
         self.target_url: str | None = None
         self.template_manager = ReportTemplateManager()
         self.enable_dynamic_discovery = enable_dynamic_discovery
+        # When True, surface discovery follows same-host links and form actions.
+        self.crawl = False
 
         # Lazy module cache: modules are instantiated on first use
         self._module_cache: dict[str, BaseScanner] = {}
@@ -270,6 +289,7 @@ class ScannerEngine:
         result_callback: Callable | None = None,
         auto: bool = False,
         max_rounds: int = 3,
+        crawl: bool = False,
     ) -> list[ScanResult]:
         """
         Execute a full security assessment on the target URL.
@@ -283,6 +303,9 @@ class ScannerEngine:
             raise ScannerException(f"Permission denied: Target '{url}' is blacklisted or not in whitelist.")
 
         self.http_client.bind_scope(url, self.scope_domains)
+        # Modules read this flag when they map the injection surface.
+        self.crawl = crawl
+        self.http_client._crawl = getattr(self.http_client, "_crawl", False) or crawl
 
         if module_names:
             active_module_ids = module_names

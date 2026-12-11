@@ -17,7 +17,8 @@ from sentinel_dast.web.app import app
 
 
 def test_all_corporate_playbooks_reference_valid_modules_and_tiers():
-    assert len(CORPORATE_PLAYBOOKS) == 8
+    # Four defensive, four licensed, plus the bounty end-to-end playbook.
+    assert len(CORPORATE_PLAYBOOKS) == 9
     defensive_count = 0
     offensive_count = 0
     for pb in CORPORATE_PLAYBOOKS.values():
@@ -29,7 +30,7 @@ def test_all_corporate_playbooks_reference_valid_modules_and_tiers():
         else:
             defensive_count += 1
     assert defensive_count == 4
-    assert offensive_count == 4
+    assert offensive_count == 5  # 4 pentests + bounty_recon_to_report
 
 
 @pytest.mark.asyncio
@@ -112,8 +113,8 @@ def test_playbook_api_list_and_license_gate():
     res = client.get("/api/playbooks")
     assert res.status_code == 200
     body = res.json()
-    assert body["count"] == 8
-    assert len(list_playbooks()) == 8
+    assert body["count"] == len(CORPORATE_PLAYBOOKS)
+    assert len(list_playbooks()) == len(CORPORATE_PLAYBOOKS)
 
     detail = client.get("/api/playbooks/corporate_perimeter_audit")
     assert detail.status_code == 200

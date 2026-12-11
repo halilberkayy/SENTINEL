@@ -49,6 +49,17 @@ def write_ci_outputs(
         path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
+def _parse_pairs(values: tuple[str, ...]) -> dict[str, str]:
+    """Parse repeated ``name=value`` / ``name:value`` CLI options."""
+    parsed: dict[str, str] = {}
+    for item in values:
+        separator = "=" if "=" in item else ":"
+        name, _, value = item.partition(separator)
+        if name.strip() and value.strip():
+            parsed[name.strip()] = value.strip()
+    return parsed
+
+
 def validate_url(url: str) -> bool:
     """Validate and sanitize the input URL."""
     try:
@@ -63,7 +74,7 @@ def validate_url(url: str) -> bool:
 @click.option("--modules", "-m", help="Comma-separated module ids. Overrides --profile.")
 @click.option(
     "--profile",
-    type=click.Choice(["bounty", "recon", "api", "config"]),
+    type=click.Choice(["bounty", "bounty_full", "recon", "api", "config", "injection"]),
     default=None,
     help="Module preset. Default when not interactive: bounty.",
 )
@@ -102,6 +113,15 @@ def validate_url(url: str) -> bool:
     default=None,
     help="Path to offensive license file (.lic)",
 )
+@click.option(
+    "--cookie",
+    "cookies",
+    multiple=True,
+    help="Authenticated scan: cookie name=value. Repeatable.",
+)
+@click.option("--bearer", default=None, help="Authenticated scan: bearer token value.")
+@click.option("--header", "extra_headers", multiple=True, help="Extra request header name:value. Repeatable.")
+@click.option("--no-crawl", is_flag=True, default=False, help="Map only the given URL, do not follow same-host links.")
 @click.option("--interactive/--no-interactive", "-i", default=True, help="Run in interactive mode")
 @click.option("--fast/--no-fast", help="Fast scan mode (reduced payloads)")
 @click.option("--verbose/--no-verbose", "-v", help="Verbose output")
@@ -117,6 +137,10 @@ def main(
     config: str | None,
     license_key: str | None,
     license_file: str | None,
+    cookies: tuple[str, ...],
+    bearer: str | None,
+    extra_headers: tuple[str, ...],
+    no_crawl: bool,
     interactive: bool,
     fast: bool,
     verbose: bool,
@@ -187,7 +211,11 @@ def main(
             from sentinel_dast.core.security.licensing import LicenseManager
 
             lic_manager = LicenseManager(license_token=license_key, license_file=license_file)
-            scanner = ScannerEngine(config_obj, license_manager=lic_manager)
+            headers = _parse_pairs(extra_headers)
+            if bearer:
+                headers["Authorization"] = f"Bearer {bearer}"
+            jar = _parse_pairs(cookies)
+            scanner = ScannerEngine(config_obj, license_manager=lic_manager, auth_headers=headers, auth_cookies=jar)
             scanner.scope_domains = list(scope)
         except Exception as e:
             console.print(Panel(f"[bold red]Failed to initialize scanner: {e}[/bold red]", border_style="red"))
@@ -206,7 +234,7 @@ def main(
             transient=False,
         ):
             try:
-                results = asyncio.run(scanner.scan_target(url, selected_modules))
+                results = asyncio.run(scanner.scan_target(url, selected_modules, crawl=not no_crawl))
                 summary = scanner.get_scan_summary()
                 show_scan_results(results, summary)
                 write_ci_outputs(scanner, summary, output, output_file, json_summary)

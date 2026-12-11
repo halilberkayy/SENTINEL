@@ -97,23 +97,16 @@ def test_url_validation():
 
 
 def test_payload_database():
-    """Test payload database loading."""
-    from sentinel_dast.payloads.sqli_payloads import SQLIPayloads
-    from sentinel_dast.payloads.xss_payloads import XSSPayloads
+    """The v2 JSON library is the only payload source."""
+    from sentinel_dast.core.payload_library import payloads_for
 
-    xss_payloads = XSSPayloads()
-    sqli_payloads = SQLIPayloads()
+    for category in ("sqli", "xss"):
+        records = payloads_for(category)
+        assert records, category
+        assert any(record.has_oracle for record in records), f"{category} has no provable vector"
 
-    assert xss_payloads.get_payload_count() > 0
-    assert sqli_payloads.get_payload_count() > 0
-
-    # Test getting payloads by severity (updated API)
-    high_xss = xss_payloads.get_payloads_by_severity("high")
-    assert len(high_xss) > 0
-
-    # Test getting all payloads for SQLi
-    all_sqli = sqli_payloads.get_all_payloads()
-    assert len(all_sqli) > 0
+    high_xss = payloads_for("xss", minimum_severity="high")
+    assert high_xss
 
 
 def test_wordlist_loading():

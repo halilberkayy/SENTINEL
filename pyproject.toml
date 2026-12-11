@@ -61,6 +61,8 @@ cryptography = "^42.0.0"
 # Parsing & Data
 beautifulsoup4 = "^4.12.0"
 lxml = "^5.1.0"
+# Program scope files (config/programs/*.yml) are YAML.
+pyyaml = ">=6.0,<7"
 
 # CLI & UI
 click = "^8.1.7"
@@ -136,6 +138,7 @@ sentinel-payload = "sentinel_dast.cli.redteam:payload"
 sentinel-license = "sentinel_dast.cli.license_cli:license_cli"
 sentinel-playbook = "sentinel_dast.cli.playbook_cli:playbook_cli"
 sentinel-audit = "sentinel_dast.cli.audit_cli:main"
+sentinel-program = "sentinel_dast.cli.program_cli:program_cli"
 
 [tool.black]
 line-length = 120

@@ -34,9 +34,21 @@ BOUNTY_MODULES = [
     "graphql_scanner",
 ]
 
+# The bounty classes that pay without needing a second account or a license.
+BOUNTY_EXTENDED_MODULES = [
+    *BOUNTY_MODULES,
+    "subdomain_takeover",
+    "email_security",
+    "cache_poisoning",
+    "oauth_scanner",
+    "crlf_scanner",
+]
+
 RECON_MODULES = [
     "recon_scanner",
     "subdomain_scanner",
+    "subdomain_takeover",
+    "email_security",
     "robots_scanner",
     "security_txt_scanner",
     "js_secrets_scanner",
@@ -53,6 +65,20 @@ API_MODULES = [
     "auth_scanner",
 ]
 
+# The full offensive injection surface, as one preset.
+INJECTION_MODULES = [
+    "sqli_scanner",
+    "nosqli_scanner",
+    "xss_scanner",
+    "cmd_injection",
+    "ssti_scanner",
+    "lfi_scanner",
+    "xxe_scanner",
+    "ssrf_scanner",
+    "crlf_scanner",
+    "deserialization",
+]
+
 CONFIG_MODULES = [
     "headers_scanner",
     "misconfig",
@@ -66,6 +92,8 @@ CONFIG_MODULES = [
 # The presets behind the CLI's --profile option and the redteam command.
 PROFILES: dict[str, list[str]] = {
     "bounty": BOUNTY_MODULES,
+    "bounty_full": BOUNTY_EXTENDED_MODULES,
+    "injection": INJECTION_MODULES,
     "recon": RECON_MODULES,
     "api": API_MODULES,
     "config": CONFIG_MODULES,
@@ -145,10 +173,13 @@ SCAN_TEMPLATES: list[ScanTemplate] = [
         modules=[
             "xss_scanner",
             "sqli_scanner",
+            "nosqli_scanner",
             "cmd_injection",
             "ssti_scanner",
             "xxe_scanner",
             "lfi_scanner",
+            "ssrf_scanner",
+            "crlf_scanner",
             "ssi_scanner",
         ],
         category="injection",

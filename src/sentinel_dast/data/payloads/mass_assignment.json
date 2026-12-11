@@ -1,0 +1,79 @@
+{
+  "schema_version": 2,
+  "category": "mass_assignment",
+  "name": "Mass Assignment",
+  "payloads": [
+    {
+      "id": "ma_is_admin",
+      "payload": "isAdmin=true",
+      "contexts": ["json_body", "form"],
+      "severity": "high",
+      "tags": ["privilege"],
+      "oracle": {"type": "marker_reflection", "markers": ["true"]},
+      "name": "Privilege flag isAdmin"
+    },
+    {
+      "id": "ma_role_admin",
+      "payload": "role=admin",
+      "contexts": ["json_body", "form"],
+      "severity": "high",
+      "tags": ["privilege"],
+      "oracle": {"type": "marker_reflection", "markers": ["admin"]},
+      "name": "Role field"
+    },
+    {
+      "id": "ma_verified",
+      "payload": "verified=true",
+      "contexts": ["json_body", "form"],
+      "severity": "medium",
+      "tags": ["account-state"],
+      "oracle": {"type": "marker_reflection", "markers": ["true"]},
+      "name": "Email verification flag"
+    },
+    {
+      "id": "ma_active",
+      "payload": "isActive=true",
+      "contexts": ["json_body", "form"],
+      "severity": "medium",
+      "tags": ["account-state"],
+      "oracle": {"type": "marker_reflection", "markers": ["true"]},
+      "name": "Account active flag"
+    },
+    {
+      "id": "ma_owner",
+      "payload": "ownerId=1",
+      "contexts": ["json_body", "form"],
+      "severity": "medium",
+      "tags": ["ownership"],
+      "oracle": {"type": "marker_reflection", "markers": ["1"]},
+      "name": "Ownership field ownerId"
+    },
+    {
+      "id": "ma_credits",
+      "payload": "credits=9999",
+      "contexts": ["json_body", "form"],
+      "severity": "high",
+      "tags": ["balance"],
+      "oracle": {"type": "marker_reflection", "markers": ["9999"]},
+      "name": "Balance field credits"
+    },
+    {
+      "id": "ma_price",
+      "payload": "price=0",
+      "contexts": ["json_body", "form"],
+      "severity": "high",
+      "tags": ["commerce"],
+      "oracle": {"type": "marker_reflection", "markers": ["0"]},
+      "name": "Price field (e-commerce)"
+    },
+    {
+      "id": "ma_plan",
+      "payload": "plan=enterprise",
+      "contexts": ["json_body", "form"],
+      "severity": "medium",
+      "tags": ["subscription"],
+      "oracle": {"type": "marker_reflection", "markers": ["enterprise"]},
+      "name": "Subscription plan field"
+    }
+  ]
+}

@@ -49,7 +49,8 @@ class TestModuleRegistry:
     """Test lazy module loading registry."""
 
     def test_registry_has_all_modules(self):
-        assert len(MODULE_REGISTRY) == 52
+        # 52 original + 10 added: 4 injection-surface, 6 bug-bounty essentials.
+        assert len(MODULE_REGISTRY) == 62
 
     def test_removed_stubs_are_not_registered(self):
         removed = {

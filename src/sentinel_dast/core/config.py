@@ -4,6 +4,7 @@ Configuration management for the vulnerability scanner.
 
 import json
 import logging
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -68,6 +69,9 @@ class SecurityConfig:
     blacklisted_domains: list[str] = field(default_factory=list)
     whitelisted_domains: list[str] = field(default_factory=list)
     max_requests_per_domain: int = 1000
+    # Public callback base for out-of-band proof (ngrok/Cloudflare tunnel fronting
+    # the API callback route). Empty disables OOB vectors instead of faking them.
+    oob_base_url: str = ""
 
 
 class Config:
@@ -86,6 +90,7 @@ class Config:
         self.output = OutputConfig()
         self.logging = LoggingConfig()
         self.security = SecurityConfig()
+        self.oob_base_url = os.getenv("SENTINEL_OOB_BASE_URL", "")
 
         self._load_config()
         self._setup_logging()

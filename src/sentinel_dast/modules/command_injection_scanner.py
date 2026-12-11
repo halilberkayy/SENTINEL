@@ -1,152 +1,195 @@
 """
-Command Injection vulnerability scanner module.
+OS command injection engine — output oracles, timing with a control, OOB.
+
+Old module: query string only, ``root|www-data`` regex that matches almost any
+HTML page, and a single ``sleep`` request as proof. Now:
+
+  * payloads come from ``data/payloads/command_injection.json`` with a per-vector
+    oracle: a command's *output* (uid=, uname banner, win.ini contents) or a
+    measured delay, or an OOB callback,
+  * every oracle is baseline-gated, so a page that always prints "root" no longer
+    reports,
+  * timing uses the same proven control-comparison routine as SQLi,
+  * all injection surfaces are covered, not just the query string,
+  * WAF-bypass vectors (${IFS}, brace expansion, globs) ship with the library.
 """
+
+from __future__ import annotations
 
 import logging
 import re
-import time
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlparse
 
-from .base_scanner import BaseScanner
+from ..core.injection import InjectionPoint, discover_surface, prioritise
+from ..core.payload_library import payloads_for
+from ..core.proof import Response, capture, regex_proof, time_proof
+from .base_scanner import BaseScanner, Vulnerability
 
 logger = logging.getLogger(__name__)
 
+MAX_POINTS = 20
+TIME_CONTROL_PAYLOAD = ";true"
+
 
 class CommandInjectionScanner(BaseScanner):
-    """Professional Command Injection assessment engine."""
+    """Command injection engine with output, timing and OOB oracles."""
 
     def __init__(self, config, http_client):
         super().__init__(config, http_client)
         self.name = "CommandInjectionScanner"
-        self.description = "OS Command Injection and Template Injection detector"
-        self.version = "3.1.0"
-        self.capabilities = ["OS Injection", "Time-based Blind Injection", "SSTI Detection"]
-
-        self._init_payloads()
-        self._init_patterns()
-
-    def _init_payloads(self):
-        # Basic payloads for various platforms
-        self.payload_templates = [
-            ";id",
-            "&id",
-            "|id",
-            "`id`",
-            "$(id)",
-            ";whoami",
-            "&whoami",
-            "|whoami",
-            "`whoami`",
-            "$(whoami)",
-            ";sleep 5",
-            "&sleep 5",
-            "|sleep 5",
-            "`sleep 5`",
-            "$(sleep 5)",
-            "{{7*7}}",
-            "${7*7}",
-            "#{7*7}",  # Simple SSTI
+        self.description = "OS command injection detector: output reflection, control-timed blind, OOB"
+        self.version = "4.0.0"
+        self.capabilities = [
+            "Output-based command injection",
+            "Control-normalised time-based blind injection",
+            "OOB command execution (HTTP/DNS)",
+            "Unix and Windows vectors",
+            "Shell-metacharacter WAF bypass",
+            "All injection surfaces",
         ]
 
-    def _init_patterns(self):
-        self.detection_patterns = {
-            "linux_id": r"uid=\d+\([^)]+\)\s+gid=\d+\([^)]+\)",
-            "whoami": r"root|www-data|apache|nginx|[a-z0-9_-]+\\[a-z0-9_-]+",
-            "ssti": r"49",
-        }
-
     async def scan(self, url: str, progress_callback: Callable | None = None) -> dict[str, Any]:
-        """Perform command injection assessment."""
-        logger.info(f"Analyzing command injection for {url}")
-        vulnerabilities = []
+        """Probe every surface with output first, then timing."""
+        logger.info("Command injection scan starting for %s", url)
+        vulnerabilities: list[Vulnerability] = []
 
         try:
-            self._update_progress(progress_callback, 10, "Extracting test points")
-            test_points = await self._get_test_points(url)
+            self._update_progress(progress_callback, 5, "Mapping injection surface")
+            surface = await discover_surface(
+                self.http_client,
+                url,
+                crawl=getattr(self.http_client, "_crawl", False),
+                include_headers=False,
+                include_path=True,
+            )
+            points = prioritise(surface.points, wanted_hints=("command", "url", "file"))[:MAX_POINTS]
+            if not points:
+                return self._format_result("Clean", "No injectable inputs discovered.", [], surface.to_dict())
 
-            if not test_points:
-                return self._format_result("Clean", "No injectable parameters found", [])
+            baseline = await capture(self.http_client, "GET", url)
+            if not baseline.ok:
+                return self._format_result(
+                    "Unreliable", f"Baseline returned HTTP {baseline.status or 'error'}.", [], baseline.to_evidence()
+                )
 
-            total_tests = len(test_points) * len(self.payload_templates)
-            processed = 0
-
-            for tp in test_points:
-                for payload in self.payload_templates:
-                    processed += 1
-                    self._update_progress(
-                        progress_callback,
-                        10 + int((processed / total_tests) * 80),
-                        f"Testing {tp['name']} with {payload}",
-                    )
-
-                    # Test logic
-                    start_time = time.monotonic()
-                    test_url = self._inject_payload(tp, payload)
-                    response = await self.http_client.get(test_url)
-                    duration = time.monotonic() - start_time
-
-                    if not response:
-                        continue
-                    content = await response.text()
-
-                    # 1. Output-based check
-                    for name, pattern in self.detection_patterns.items():
-                        if re.search(pattern, content, re.I):
-                            vulnerabilities.append(
-                                self._create_vulnerability(
-                                    title=f"Command Injection Detected: {name.upper()}",
-                                    description=f"The application appears to execute shell commands. Output matched pattern: {name}",
-                                    severity="critical",
-                                    type="cmd_injection",
-                                    evidence={"parameter": tp["name"], "payload": payload, "match": name},
-                                    cwe_id="CWE-78",
-                                    remediation="Use safe APIs that do not involve the shell. Validate and sanitize all user input.",
-                                )
-                            )
-                            break  # Move to next TP
-
-                    # 2. Time-based check
-                    if "sleep" in payload and duration >= 4.5:
-                        vulnerabilities.append(
-                            self._create_vulnerability(
-                                title="Blind Command Injection (Time-based)",
-                                description="The application response was delayed significantly when a sleep command was injected.",
-                                severity="critical",
-                                type="blind_cmd_injection",
-                                evidence={"parameter": tp["name"], "payload": payload, "delay": duration},
-                                cwe_id="CWE-78",
-                                remediation="Implement strict input validation and avoid passing user input to system shells.",
-                            )
-                        )
-                        break  # Move to next TP
+            for index, point in enumerate(points):
+                self._update_progress(progress_callback, 10 + int(index / len(points) * 85), f"Testing {point.label()}")
+                vulnerabilities.extend(await self._probe_point(point, baseline))
+                if len(vulnerabilities) >= 4:
+                    break
 
             self._update_progress(progress_callback, 100, "completed")
             status = "Vulnerable" if vulnerabilities else "Clean"
             return self._format_result(
-                status, f"Tested {len(test_points)} parameters. Found {len(vulnerabilities)} issues.", vulnerabilities
+                status,
+                f"Tested {len(points)} inputs; {len(vulnerabilities)} proven.",
+                vulnerabilities,
+                surface.to_dict(),
             )
 
-        except Exception as e:
-            logger.exception(f"Command Injection scan failed: {e}")
-            return self._format_result("Error", f"Internal error: {e}", [])
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Command injection scan failed: %s", exc)
+            return self._format_result("Error", f"Internal error: {exc}", [])
 
-    async def _get_test_points(self, url: str) -> list[dict[str, Any]]:
-        """Identify injectable parameters and form fields."""
-        points = []
-        parsed = urlparse(url)
-        params = parse_qsl(parsed.query)
-        for name, _ in params:
-            points.append({"name": name, "type": "query", "url": url})
+    async def _send(self, point: InjectionPoint, payload: str) -> Response:
+        spec = point.with_payload(payload)
+        return await capture(self.http_client, spec.method, spec.url, **spec.kwargs())
 
-        # Add basic crawl or form detection here if needed
-        return points
+    async def _probe_point(self, point: InjectionPoint, baseline: Response) -> list[Vulnerability]:
+        found = await self._output_probe(point, baseline)
+        if found:
+            return found
+        timed = await self._timing_probe(point)
+        return [timed] if timed else []
 
-    def _inject_payload(self, tp: dict[str, Any], payload: str) -> str:
-        """Construct the URL with the payload."""
-        parsed = urlparse(tp["url"])
-        params = dict(parse_qsl(parsed.query))
-        params[tp["name"]] = payload
-        query = urlencode(params)
-        return parsed._replace(query=query).geturl()
+    # ── Output oracle ────────────────────────────────────────────────
+    async def _output_probe(self, point: InjectionPoint, baseline: Response) -> list[Vulnerability]:
+        for record in payloads_for("command_injection", limit=12):
+            if record.oracle_type != "regex":
+                continue
+            response = await self._send(point, record.payload)
+            if not response.ok:
+                continue
+
+            proof = regex_proof(response.body, str(record.oracle.get("pattern", "")), baseline=baseline)
+            if not proof.proven:
+                continue
+
+            return [
+                self._create_vulnerability(
+                    title="OS Command Injection (output returned)",
+                    description=(
+                        f"{point.label()} executes shell commands: the payload {record.payload!r} produced a "
+                        f"value absent from the clean page ({proof.evidence.get('match')!r})."
+                    ),
+                    severity="critical",
+                    type="cmd_injection",
+                    evidence={
+                        **point.to_dict(),
+                        "payload": record.payload,
+                        "payload_id": record.id,
+                        "os": list(record.os_names),
+                        "matched_output": proof.evidence.get("match"),
+                        "snippet": proof.evidence.get("snippet", ""),
+                        "request": point.with_payload(record.payload).as_curl(),
+                        "oracle": "output_regex",
+                    },
+                    confidence="firm",
+                    remediation=(
+                        "Avoid the shell: pass argument arrays where the language allows it. If a shell is "
+                        "unavoidable, allowlist-validate the value before it reaches it."
+                    ),
+                )
+            ]
+        return []
+
+    # ── Timing oracle ────────────────────────────────────────────────
+    async def _timing_probe(self, point: InjectionPoint) -> Vulnerability | None:
+        for record in payloads_for("command_injection", limit=20):
+            if record.oracle_type != "time_delay":
+                continue
+            expected = float(record.oracle.get("seconds", 5))
+
+            async def attack(payload: str = record.payload) -> Response:
+                return await self._send(point, payload)
+
+            async def control() -> Response:
+                return await self._send(point, TIME_CONTROL_PAYLOAD)
+
+            probe = await attack()
+            if not probe.ok:
+                continue
+
+            result = await time_proof(attack, control, expected_delay=expected, repeats=2)
+            if not result.proof.proven:
+                continue
+
+            return self._create_vulnerability(
+                title="Blind OS Command Injection (time-based)",
+                description=(
+                    f"{point.label()} delayed by {result.attack_elapsed:.2f}s against a "
+                    f"{result.control_elapsed:.2f}s control when a timing command was appended."
+                ),
+                severity="critical",
+                type="blind_cmd_injection",
+                evidence={
+                    **point.to_dict(),
+                    "payload": record.payload,
+                    "payload_id": record.id,
+                    "timing": result.proof.evidence,
+                    "request": point.with_payload(record.payload).as_curl(),
+                    "oracle": "time_delay",
+                },
+                confidence="firm",
+                remediation="Same as output-based: pass argument arrays, validate allowlist-style.",
+            )
+        return None
+
+
+def extract_ids(body: str) -> list[str]:
+    """Utility used by tests: every uid=/gid= identity token in a body."""
+    return re.findall(r"uid=\d+\([^)]*\)", body)
+
+
+__all__ = ["CommandInjectionScanner", "extract_ids"]

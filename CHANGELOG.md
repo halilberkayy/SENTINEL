@@ -7,6 +7,74 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Bug bounty program scope** (`core/programs.py`, `sentinel-program`). Programs live in
+  `config/programs/*.yml`; `add`, `list`, `show`, `check` and `scan` cover the workflow.
+  `check` exits non-zero out of scope, and `scan` drops findings whose evidence URL falls
+  outside the program. Exclusions beat wildcards, and required headers are sent on every
+  request.
+- **Six bounty-class modules** (registry now 62):
+  `subdomain_takeover` (14 service fingerprints + dangling CNAME), `idor_scanner`
+  (object-swap stability check), `blind_xss` (OOB), `cache_poisoning` (unkeyed header
+  surviving a headerless request), `oauth_scanner` (redirect_uri, state, implicit flow,
+  PKCE), `email_security` (SPF/DMARC/DKIM/MX grading).
+- **`bounty_recon_to_report` playbook** (4 stages, 22 modules) and the `bounty_full`
+  profile (15 modules). `docs/BUG_BOUNTY.md` documents the workflow and the oracle each
+  finding carries.
+- `pyyaml` is now a declared dependency (program files are YAML).
+- `scripts/bugcrowd_reports.py` builds a per-program recon report from the public
+  engagement brief (scope, technologies, exclusions, VRT rules) plus live HTTP/DNS
+  observations, and a prioritised test plan naming the module that proves each class.
+  Output goes to `Bugcrowd/`, which is gitignored: engagement notes, not source.
+
+### Fixed
+
+- `injection._deep_set` returned the inner dict, so a nested JSON body lost every other
+  key on each request.
+- `lfi_rfi_scanner` ignored the proof verdict and reported every vector it tried.
+
+### Added (previous round)
+
+- **Payload library v2** (`core/payload_library.py`, `data/payloads/*.json`). 206 vectors
+  across 10 categories, each declaring the oracle that proves it. Adding a WAF bypass or a
+  new dialect is now a JSON edit, not a code change. `sentinel-payload list|stats|guide`
+  expose the library; `/api/payloads` gained `tag`/`search` filters and a `stats` route.
+- **Proof engine** (`core/proof.py`). Every oracle now compares against a baseline:
+  reflection context classification (HTML vs attribute vs script vs comment vs URL),
+  boolean TRUE/FALSE pairs with a gap comparison, control-normalised timing, UNION marker
+  confirmation, and an echo guard that rejects a marker which only arrived inside the
+  payload's own reflection.
+- **Injection surface model** (`core/injection.py`). Query, form, multipart, JSON (nested,
+  discovered from inline `fetch`/`axios` calls), header, cookie and path inputs, all as one
+  `InjectionPoint`. OpenAPI 3 / Swagger 2 documents are read when the target publishes one.
+- **OOB session** (`core/oob.py`) for blind proof via a callback host
+  (`SENTINEL_OOB_BASE_URL`). Unset means OOB vectors are skipped, never faked.
+- **New modules**: `nosqli_scanner`, `crlf_scanner`, `mass_assignment`, `request_smuggling`.
+  Registry is now 56 modules (20 defensive, 36 offensive).
+- **Authenticated scanning**: `SERVER`/CLI `--cookie`, `--bearer`, `--header`, and
+  `ScannerEngine(auth_headers=, auth_cookies=)`.
+- **Crawl**: `--no-crawl` disables following same-host links; crawling is on by default so
+  POST endpoints and JSON APIs are reachable at all.
+- `injection` CLI profile and matching `sentinel-redteam -p injection`.
+
+### Changed
+
+- SQLi, XSS, command injection, LFI/RFI, SSRF, SSTI and XXE engines were rewritten around
+  the proof oracles. Detail per engine:
+  - SQLi: error, boolean, time and UNION oracles; DBMS fingerprint from the error text.
+  - XSS: sink classification; a reflected vector in a JS string or comment is no longer
+    reported as XSS.
+  - Command injection: output/timing/OOB oracles across Unix and Windows.
+  - LFI: PHP wrappers (filter, data, phar, zip, expect), traversal encodings, RFI.
+  - SSRF: cloud metadata with the headers those services require, IP-encoding bypasses.
+  - SSTI: double-arithmetic fingerprint, then engine-specific RCE.
+  - XXE: endpoint probing (a POST must actually accept XML), OOB blind DTD.
+- `core/payloads/*.py` static lists are gone; `payload_manager` is now a read-only view.
+- `SQLErrorSignature` moved to `core/db_errors.py` with a 60-signature table.
+
+- Duplicate findings for one vector proven on several inputs are collapsed.
+
 ## [6.1.0] - 2026-12-05
 
 ### Fixed

@@ -37,3 +37,6 @@ coverage.xml
 
 docker-compose.override.yml
 .playwright-mcp/
+
+# Bug bounty recon reports are engagement-specific working notes, not source.
+Bugcrowd/

@@ -56,6 +56,7 @@ DEFENSIVE_MODULES: frozenset[str] = frozenset(
         "graphql_scanner",
         "wordlist_builder",
         "ai_surface_scanner",
+        "email_security",
     }
 )
 
@@ -94,6 +95,15 @@ OFFENSIVE_MODULES: frozenset[str] = frozenset(
         "nuclei_scanner",
         "ffuf_scanner",
         "active_posture_scanner",
+        "nosqli_scanner",
+        "crlf_scanner",
+        "mass_assignment",
+        "request_smuggling",
+        "subdomain_takeover",
+        "idor_scanner",
+        "blind_xss",
+        "cache_poisoning",
+        "oauth_scanner",
     }
 )
 

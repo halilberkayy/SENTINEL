@@ -1,0 +1,27 @@
+# Copy this file to config/programs/<program-id>.yml and fill in the real scope.
+# Run `sentinel-program list` to confirm it parses.
+id: example
+name: Example Managed Bug Bounty
+platform: bugcrowd
+url: https://example.com/program
+reward:
+  min: 100
+  max: 5000
+  currency: USD
+scope:
+  domains:
+    - example.com
+    - example.net
+  wildcards:
+    - "*.example.com"
+  urls:
+    - https://api.example.com/v2
+  ips: []
+exclusions:
+  - status.example.com
+  - "*.internal.example.com"
+required_headers:
+  X-Bug-Bounty: your-handle
+notes: |
+  Replace every value above with what the program page says.
+  Exclusions win over wildcards: a host in both is out of scope.

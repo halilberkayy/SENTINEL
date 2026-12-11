@@ -634,13 +634,50 @@ async def list_generated_wordlists():
 
 # ── Payloads ──────────────────────────────────────────────────────────
 @app.get("/api/payloads")
-async def get_payloads(category: str | None = None):
+async def get_payloads(category: str | None = None, tag: str | None = None, search: str | None = None):
     from sentinel_dast.core.payload_manager import PayloadManager
 
     pm = PayloadManager()
-    if category:
-        return pm.get_payloads_by_category(category)
-    return pm.payloads
+    rows = pm.get_payloads_by_category(category) if category else pm.payloads
+    if tag:
+        rows = [row for row in rows if tag.lower() in [t.lower() for t in row["tags"]]]
+    if search:
+        needle = search.lower()
+        rows = [
+            row
+            for row in rows
+            if needle in row["id"].lower() or needle in row["name"].lower() or needle in row["payload"].lower()
+        ]
+    return rows
+
+
+@app.get("/api/programs")
+async def list_programs():
+    """Configured bug bounty programs (read from config/programs/*.yml)."""
+    from sentinel_dast.core.programs import ProgramStore
+
+    return [program.to_dict() for program in ProgramStore().load_all()]
+
+
+@app.get("/api/programs/{program_id}/check")
+async def check_program_scope(program_id: str, target: str):
+    """Say whether a URL is inside a program's scope, and why."""
+    from sentinel_dast.core.programs import ProgramError, ProgramStore
+
+    try:
+        program = ProgramStore().load(program_id)
+    except ProgramError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    allowed, reason = program.allows(target)
+    return {"program": program.id, "target": target, "in_scope": allowed, "reason": reason}
+
+
+@app.get("/api/payloads/stats")
+async def get_payload_stats():
+    """Counts per category plus how many vectors have an automatic oracle."""
+    from sentinel_dast.core.payload_library import get_payload_library
+
+    return get_payload_library().stats()
 
 
 @app.get("/api/payloads/suggest")

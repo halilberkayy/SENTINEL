@@ -1,256 +1,368 @@
 """
-Advanced SQL Injection detection module with concurrent probing and DB fingerprinting.
+SQL Injection engine — evidence-first, dialect-aware, multi-surface.
+
+What changed from the old module, and why:
+
+  * Boolean pairs. The true variant must render like the untouched page *and* the
+    false variant must render differently. Both halves have to hold, so a page
+    whose rows happen to change between requests no longer reports as blind SQLi.
+  * Time checks compare against a control request and repeat. A single slow
+    response is not proof; a reproducible delay over the control is.
+  * UNION discovery. A NULL ladder finds the column count, then a marker is placed
+    in that column. The marker proves execution because it cannot be a reflection.
+  * Multi-surface. Query, form, JSON, header, cookie and path inputs all go through
+    ``injection.InjectionPoint`` instead of the query string only.
+  * Payloads come from ``data/payloads/sqli.json`` with a per-vector oracle, so
+    adding a WAF bypass needs no code change.
 """
 
-import asyncio
+from __future__ import annotations
+
 import logging
 import re
-import time
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import quote, urljoin, urlparse
 
+from ..core.db_errors import find_db_error, has_column_error
+from ..core.injection import InjectionPoint, RequestSpec, discover_surface, prioritise
+from ..core.payload_library import PayloadRecord, payloads_for
+from ..core.proof import (
+    Response,
+    boolean_proof,
+    capture,
+    marker_proof,
+    time_proof,
+)
 from ..core.tamper_engine import TamperEngine
-from ..payloads.sqli_payloads import SQLIPayloads
 from .base_scanner import BaseScanner, Vulnerability
 
 logger = logging.getLogger(__name__)
 
+MAX_POINTS = 25
+MAX_UNION_COLUMNS = 8
+MARKER = "sentrnl"
+# A control payload for timing: same syntax, no delay function.
+TIME_CONTROL_PAYLOAD = "' AND 1=1-- -"
+
 
 class SQLIScanner(BaseScanner):
-    """Professional SQL Injection assessment engine."""
+    """Proof-driven SQL injection assessment across every injection surface."""
 
     def __init__(self, config, http_client):
         super().__init__(config, http_client)
         self.name = "SQLIScanner"
-        self.description = "Advanced SQL Injection detection engine"
-        self.version = "3.2.0"
+        self.description = "Evidence-backed SQL injection engine: error, boolean, time and UNION oracles"
+        self.version = "4.0.0"
         self.capabilities = [
             "Error-based SQLi",
-            "Time-based Blind SQLi",
-            "Boolean-based Blind SQLi",
-            "DB Fingerprinting",
-            "NoSQL Injection",
-            "WAF Evasion",
+            "Boolean differential SQLi",
+            "Time-based blind SQLi (control-normalised)",
+            "UNION column discovery",
+            "DBMS fingerprinting",
+            "Query / form / JSON / header / cookie / path coverage",
+            "WAF evasion",
         ]
-        self.payloads = SQLIPayloads()
         self.tamper_engine = TamperEngine()
 
-        # SQL & NoSQL Error Patterns
-        self.error_patterns = {
-            "MySQL": [r"SQL syntax.*?MySQL", r"Warning.*?mysql_", r"valid MySQL result"],
-            "PostgreSQL": [r"PostgreSQL.*?ERROR", r"Warning.*?pg_", r"valid PostgreSQL result"],
-            "MSSQL": [
-                r"Driver.*? SQL Server",
-                r"OLE DB Provider.*? SQL Server",
-                r"Unclosed quotation mark after the character string",
-            ],
-            "Oracle": [r"ORA-[0-9]{5}", r"Oracle Error", r"Oracle.*?Driver"],
-            "SQLite": [r"sqlite3.*?Error", r"SQLite error", r"unrecognized token:"],
-            "MongoDB": [r"MongoDB.*?Error", r"MongoError", r"is not defined", r"ReferenceError"],
-        }
-
     async def scan(self, url: str, progress_callback: Callable | None = None) -> dict[str, Any]:
-        """Perform multi-vector SQLi assessment."""
-        logger.info(f"Starting SQLi scan for {url}")
-        vulnerabilities = []
+        """Probe every injection surface on the target with proof oracles."""
+        logger.info("SQLi scan starting for %s", url)
+        vulnerabilities: list[Vulnerability] = []
 
         try:
-            # 1. Resource Discovery
-            self._update_progress(progress_callback, 10, "Analyzing target surface")
-            response = await self.http_client.get(url)
-            if not response:
-                return self._format_result("Error", "Target unreachable", [])
+            self._update_progress(progress_callback, 5, "Mapping injection surface")
+            surface = await discover_surface(
+                self.http_client, url, crawl=getattr(self.http_client, "_crawl", False), include_headers=True
+            )
+            points = prioritise(surface.points, wanted_hints=("sql",))[:MAX_POINTS]
+            if not points:
+                return self._format_result("Clean", "No injectable inputs discovered.", [], surface.to_dict())
 
-            html = await response.text()
-            soup = await self._parse_html(html)
+            baseline = await capture(self.http_client, "GET", url)
+            if not baseline.ok:
+                return self._format_result(
+                    "Unreliable",
+                    f"Baseline returned HTTP {baseline.status or 'error'}; findings would describe a protection page.",
+                    [],
+                    baseline.to_evidence(),
+                )
 
-            # 2. Extract Test Points
-            params = self._extract_params(url)
-            forms = self._extract_forms(soup, url)
-
-            # 3. Concurrent Testing
-            self._update_progress(progress_callback, 30, "Executing SQLi probes")
-            tasks = []
-
-            # Test Parameters
-            for p_name in params:
-                tasks.append(self._test_param_sqli(url, p_name, params))
-
-            # Test Forms
-            for form in forms:
-                tasks.append(self._test_form_sqli(form))
-
-            if tasks:
-                results = await self._concurrent_task_runner(tasks, concurrency_limit=5)
-                for r in results:
-                    if isinstance(r, list):
-                        vulnerabilities.extend(r)
+            dbms: str | None = None
+            tested = 0
+            for point in points:
+                tested += 1
+                self._update_progress(progress_callback, 5 + int(tested / len(points) * 90), f"Testing {point.label()}")
+                found, point_dbms = await self._probe_point(url, point, baseline)
+                vulnerabilities.extend(found)
+                dbms = dbms or point_dbms
+                if len(vulnerabilities) >= 6:
+                    break
 
             self._update_progress(progress_callback, 100, "completed")
-
             status = "Vulnerable" if vulnerabilities else "Clean"
-            details = f"Scanned {len(params)} parameters and {len(forms)} forms. Found {len(vulnerabilities)} vulnerabilities."
-            return self._format_result(status, details, vulnerabilities)
+            detail = f"Tested {tested} of {len(points)} inputs ({surface.to_dict()['total']} discovered)."
+            if dbms:
+                detail += f" Backend fingerprint: {dbms}."
+            return self._format_result(status, detail, vulnerabilities, surface.to_dict())
 
-        except Exception as e:
-            logger.exception(f"SQLi scan failed: {e}")
-            return self._format_result("Error", f"Internal error: {e}", [])
+        except Exception as exc:  # noqa: BLE001 - a module crash must not kill the scan
+            logger.exception("SQLi scan failed: %s", exc)
+            return self._format_result("Error", f"Internal error: {exc}", [])
 
-    def _extract_params(self, url: str) -> dict:
-        from urllib.parse import parse_qs
+    # ── Per-point probing ────────────────────────────────────────────
+    async def _probe_point(
+        self, root_url: str, point: InjectionPoint, baseline: Response
+    ) -> tuple[list[Vulnerability], str | None]:
+        found: list[Vulnerability] = []
+        dbms: str | None = None
 
-        query = urlparse(url).query
-        return {k: v[0] for k, v in parse_qs(query).items()}
+        error_hit, point_dbms = await self._error_probe(point, baseline)
+        if error_hit is not None:
+            found.append(error_hit)
+            dbms = point_dbms
+            # A confirmed error finding already proves injection; keep going for impact.
 
-    def _extract_forms(self, soup, base_url: str) -> list[dict]:
-        forms = []
-        for form in soup.find_all("form"):
-            action = form.get("action", "")
-            method = form.get("method", "get").lower()
-            inputs = []
-            for tag in form.find_all(["input", "textarea", "select"]):
-                if tag.get("name"):
-                    inputs.append({"name": tag.get("name"), "type": tag.get("type", "text")})
-            forms.append({"action": urljoin(base_url, action), "method": method, "inputs": inputs})
-        return forms
+        union_hit, union_dbms = await self._union_probe(point, baseline)
+        if union_hit is not None:
+            found.append(union_hit)
+            dbms = dbms or union_dbms
 
-    async def _test_param_sqli(self, url: str, target_param: str, all_params: dict) -> list[Vulnerability]:
-        """Test a URL parameter for various SQLi techniques."""
-        vulns = []
-        # Get a mix of error-based and time-based payloads
-        # Get a mix of error-based, time-based, and NoSQL payloads
-        base_probes = [p.payload for p in self.payloads.get_all_payloads()[:30]]
+        bool_hit = await self._boolean_probe(point, baseline)
+        if bool_hit is not None:
+            found.append(bool_hit)
 
-        # Add basic NoSQL Payloads
-        base_probes.extend(['{"$ne": null}', '{"$gt": ""}', "';return true;'", "';sleep(5000);'"])
+        if not found:
+            time_hit, time_dbms = await self._time_probe(point)
+            if time_hit is not None:
+                found.append(time_hit)
+                dbms = dbms or time_dbms
 
-        # Apply Tampering if Stealth Mode is on
-        probes = []
-        if self.config.scanner.enable_waf_bypass:
-            for p in base_probes:
-                # Use aggressive tampering for maximum evasion
-                probes.extend(self.tamper_engine.tamper(p, level="aggressive"))
-            # Deduplicate
-            probes = list(set(probes))
-        else:
-            probes = base_probes
+        return found, dbms
 
-        for payload in probes:
-            test_params = all_params.copy()
-            test_params[target_param] = payload
-            encoded_query = "&".join([f"{k}={quote(v)}" for k, v in test_params.items()])
-            test_url = f"{url.split('?')[0]}?{encoded_query}"
+    async def _send(self, point: InjectionPoint, payload: str, method: str | None = None) -> Response:
+        spec: RequestSpec = point.with_payload(payload, method=method)
+        return await capture(self.http_client, spec.method, spec.url, **spec.kwargs())
 
-            start_time = time.monotonic()
-            try:
-                response = await self.http_client.get(test_url)
-                duration = time.monotonic() - start_time
+    def _variant(self, record: PayloadRecord) -> list[str]:
+        """Payload plus tampered variants when WAF bypass is enabled."""
+        if not getattr(self.config.scanner, "enable_waf_bypass", False):
+            return [record.payload]
+        variants = [record.payload]
+        variants.extend(self.tamper_engine.tamper(record.payload, level="standard")[1:3])
+        return list(dict.fromkeys(variants))
 
-                if response:
-                    content = await response.text()
+    # ── Error oracle ─────────────────────────────────────────────────
+    async def _error_probe(self, point: InjectionPoint, baseline: Response) -> tuple[Vulnerability | None, str | None]:
+        for record in payloads_for("sqli", technique="error_based", contexts=self._contexts(point), limit=8):
+            for payload in self._variant(record):
+                response = await self._send(point, payload)
+                # Error-based findings arrive as a 500; only a transport failure disqualifies.
+                if response.status == 0 or not response.body:
+                    continue
+                hit = find_db_error(response.body, baseline_body=baseline.body)
+                if hit is None:
+                    continue
+                return (
+                    self._create_vulnerability(
+                        title=f"Error-based SQL Injection ({hit.dbms.upper()})",
+                        description=(
+                            f"A database parser error appeared in {point.label()} that is absent from the "
+                            f"clean response. The engine leaked: {hit.match!r}"
+                        ),
+                        severity="high",
+                        type="sql_injection",
+                        evidence={
+                            **point.to_dict(),
+                            "payload": payload,
+                            "payload_id": record.id,
+                            "dbms": hit.dbms,
+                            "db_error": hit.match,
+                            "response_snippet": response.snippet(around=hit.match),
+                            "request": point.with_payload(payload).as_curl(),
+                            "oracle": "error_based",
+                        },
+                        confidence="firm",
+                        remediation=(
+                            "Use parameterised queries for every statement. If the ORM already does, check "
+                            "raw fragments, ORDER BY/LIMIT interpolation and LIKE clauses."
+                        ),
+                    ),
+                    hit.dbms,
+                )
+        return None, None
 
-                    # 1. Error-based Check
-                    for db, patterns in self.error_patterns.items():
-                        if any(re.search(p, content, re.I) for p in patterns):
-                            vulns.append(
-                                self._create_vulnerability(
-                                    title=f"Error-based SQL Injection ({db})",
-                                    description=f"Database error disclosed in {target_param} parameter.",
-                                    severity="high",
-                                    type="sqli",
-                                    evidence={"url": test_url, "db": db, "payload": payload},
-                                    cwe_id="CWE-89",
-                                    cvss_score=8.5,
-                                    remediation="Use prepared statements with parameterized queries.",
-                                )
-                            )
-                            return vulns  # Stop testing this param if high-confidence found
-
-                    # 2. Time-based Check (heuristic: > 5s delay)
-                    if duration > 5.0 and (
-                        "SLEEP" in payload.upper() or "WAITFOR" in payload.upper() or "pg_sleep" in payload
-                    ):
-                        vulns.append(
-                            self._create_vulnerability(
-                                title="Time-based Blind SQL Injection",
-                                description=f"Significant delay ({duration:.2f}s) detected with payload: {payload}",
-                                severity="high",
-                                type="sqli_blind",
-                                evidence={"url": test_url, "delay": duration, "payload": payload},
-                                cwe_id="CWE-89",
-                                cvss_score=7.5,
-                                remediation="Implement robust input validation and use parameterized queries.",
-                            )
-                        )
-                        return vulns
-            except (asyncio.TimeoutError, Exception) as e:
-                logger.debug(f"SQLi test failed for {target_param}: {e}")
+    # ── Boolean oracle ───────────────────────────────────────────────
+    async def _boolean_probe(self, point: InjectionPoint, baseline: Response) -> Vulnerability | None:
+        for record in payloads_for("sqli", technique="boolean_based", contexts=self._contexts(point), limit=6):
+            if not record.pair_payload:
                 continue
-        return vulns
-
-    async def _test_form_sqli(self, form: dict) -> list[Vulnerability]:
-        """Test form fields for SQL injection."""
-        vulns = []
-        base_probes = [p.payload for p in self.payloads.get_all_payloads()[:20]]
-
-        # Apply Tampering if Stealth Mode is on
-        probes = []
-        if self.config.scanner.enable_waf_bypass:
-            for p in base_probes:
-                probes.extend(
-                    self.tamper_engine.tamper(p, level="standard")
-                )  # Less aggressive for forms to avoid locking
-            probes = list(set(probes))
-        else:
-            probes = base_probes
-
-        for payload in probes:
-            data = {inp["name"]: payload for inp in form["inputs"] if inp["type"] in ["text", "search", "password"]}
-            if not data:
+            true_response = await self._send(point, record.payload)
+            if not true_response.ok:
+                continue
+            false_response = await self._send(point, record.pair_payload)
+            if not false_response.ok:
                 continue
 
-            try:
-                start_time = time.monotonic()
-                if form["method"] == "post":
-                    response = await self.http_client.post(form["action"], data=data)
-                else:
-                    response = await self.http_client.get(form["action"], params=data)
-                duration = time.monotonic() - start_time
-
-                if response:
-                    content = await response.text()
-                    # Error-based
-                    for db, patterns in self.error_patterns.items():
-                        if any(re.search(p, content, re.I) for p in patterns):
-                            vulns.append(
-                                self._create_vulnerability(
-                                    title=f"Error-based SQL Injection via Form ({db})",
-                                    description=f"Database error disclosure at {form['action']}",
-                                    severity="high",
-                                    type="sqli",
-                                    evidence={"action": form["action"], "db": db, "payload": payload},
-                                    cwe_id="CWE-89",
-                                    remediation="Switch to parameterized queries for all database interactions.",
-                                )
-                            )
-                            return vulns
-
-                    # Time-based
-                    if duration > 5.0 and ("SLEEP" in payload.upper() or "WAITFOR" in payload.upper()):
-                        vulns.append(
-                            self._create_vulnerability(
-                                title="Time-based Blind SQL Injection via Form",
-                                description=f"Time delay detected during form submission to {form['action']}",
-                                severity="high",
-                                type="sqli_blind",
-                                evidence={"action": form["action"], "delay": duration, "payload": payload},
-                                cwe_id="CWE-89",
-                                remediation="Ensure all database inputs are parameterized.",
-                            )
-                        )
-                        return vulns
-            except (asyncio.TimeoutError, Exception) as e:
-                logger.debug(f"Form SQLi test failed: {e}")
+            result = boolean_proof(true_response, false_response, baseline=baseline)
+            if not result.proof.proven:
                 continue
-        return vulns
+
+            return self._create_vulnerability(
+                title="Boolean-based Blind SQL Injection",
+                description=(
+                    f"{point.label()} changes the rendered page when a condition is true versus false. "
+                    f"The TRUE payload kept the page identical to the baseline while the FALSE payload "
+                    f"diverged, which only a parsed statement can cause."
+                ),
+                severity="high",
+                type="sqli_blind",
+                evidence={
+                    **point.to_dict(),
+                    "payload": record.payload,
+                    "false_payload": record.pair_payload,
+                    "payload_id": record.id,
+                    "similarity": result.proof.evidence,
+                    "true_snippet": true_response.snippet(),
+                    "false_snippet": false_response.snippet(),
+                    "request": point.with_payload(record.payload).as_curl(),
+                    "oracle": "boolean_pair",
+                },
+                confidence="firm",
+                remediation="Parameterise the query and confirm the sink for this input.",
+            )
+        return None
+
+    # ── Time oracle ──────────────────────────────────────────────────
+    async def _time_probe(self, point: InjectionPoint) -> tuple[Vulnerability | None, str | None]:
+        for record in payloads_for("sqli", technique="time_based", contexts=self._contexts(point), limit=4):
+            expected = float(record.oracle.get("seconds", 5))
+
+            # Attack twice, control once. The control keeps the syntax but drops the delay.
+            async def attack(payload: str = record.payload) -> Response:
+                return await self._send(point, payload)
+
+            async def control() -> Response:
+                return await self._send(point, TIME_CONTROL_PAYLOAD)
+
+            before = await attack()
+            if not before.ok:
+                continue
+            result = await time_proof(attack, control, expected_delay=expected, repeats=2)
+            if not result.proof.proven:
+                continue
+
+            dbms = record.dbms[0] if record.dbms else None
+            return (
+                self._create_vulnerability(
+                    title="Time-based Blind SQL Injection",
+                    description=(
+                        f"{point.label()} delayed the response by {result.attack_elapsed:.2f}s versus a "
+                        f"{result.control_elapsed:.2f}s control, reproducibly across repeats."
+                    ),
+                    severity="high",
+                    type="sqli_blind",
+                    evidence={
+                        **point.to_dict(),
+                        "payload": record.payload,
+                        "payload_id": record.id,
+                        "timing": result.proof.evidence,
+                        "request": point.with_payload(record.payload).as_curl(),
+                        "oracle": "time_delay",
+                    },
+                    confidence="firm",
+                    remediation="Parameterise the query; verify the sink actually builds SQL from this input.",
+                ),
+                dbms,
+            )
+        return None, None
+
+    # ── UNION oracle ─────────────────────────────────────────────────
+    async def _union_probe(self, point: InjectionPoint, baseline: Response) -> tuple[Vulnerability | None, str | None]:
+        probe = payloads_for(
+            "sqli", technique="union_based", contexts=self._contexts(point), tags=("column-discovery",), limit=1
+        )
+        if not probe:
+            return None, None
+
+        template = probe[0].payload
+        attempts: list[tuple[int, Response, Response]] = []
+        columns: int | None = None
+
+        for count in range(1, MAX_UNION_COLUMNS + 1):
+            payload = re.sub(r"SELECT\s+NULL(?:,\s*NULL)*", "SELECT " + ",".join(["NULL"] * count), template, count=1)
+            response = await self._send(point, payload)
+            if not response.ok:
+                continue
+            attempts.append((count, response, baseline))
+            if not has_column_error(response.body, baseline_body=baseline.body):
+                columns = count
+                break
+
+        if columns is None:
+            return None, None
+
+        # Confirm with a marker in the discovered column position.
+        marker_payload = "' UNION SELECT " + ",".join([f"'{MARKER}'"] + ["NULL"] * (columns - 1)) + "-- -"
+        confirmation = await self._send(point, marker_payload)
+        if not confirmation.ok:
+            return None, None
+
+        proof = marker_proof(confirmation.body, [MARKER], baseline=baseline, sent_payload=marker_payload)
+        if not proof.proven:
+            return None, None
+
+        return (
+            self._create_vulnerability(
+                title="UNION-based SQL Injection",
+                description=(
+                    f"{point.label()} accepts a {columns}-column UNION and echoed a marker that was not in "
+                    f"the clean response, so the injected SELECT executed and its result is rendered."
+                ),
+                severity="critical",
+                type="sql_injection",
+                evidence={
+                    **point.to_dict(),
+                    "columns": columns,
+                    "payload": marker_payload,
+                    "request": point.with_payload(marker_payload).as_curl(),
+                    "response_snippet": proof.evidence.get("snippet", ""),
+                    "oracle": "column_count+marker",
+                    "column_ladder": [n for n, _, _ in attempts],
+                },
+                confidence="firm",
+                remediation=(
+                    "Parameterise the statement. UNION injection usually means full read access to the "
+                    "tables the query can reach."
+                ),
+            ),
+            None,
+        )
+
+    # ── Helpers ──────────────────────────────────────────────────────
+    @staticmethod
+    def _context(point: InjectionPoint) -> str:
+        """
+        Map an injection location to the payload-context vocabulary.
+
+        Quote shape is unknown until a probe fails, so both the numeric and the
+        single-quote families are allowed. Sending only one family is what made
+        the old module miss numeric sinks on JSON APIs.
+        """
+        if point.location == "path":
+            return "numeric"
+        if point.location == "json":
+            return "string_double_quote"
+        return "string_single_quote"
+
+    @staticmethod
+    def _contexts(point: InjectionPoint) -> tuple[str, ...]:
+        """All plausible quote shapes for a point, numeric sinks included."""
+        family = SQLIScanner._context(point)
+        if family == "string_double_quote":
+            return ("string_double_quote", "string_single_quote", "numeric")
+        if family == "numeric":
+            return ("numeric", "string_single_quote")
+        return ("string_single_quote", "numeric", "string_double_quote")
+
+
+__all__ = ["SQLIScanner"]

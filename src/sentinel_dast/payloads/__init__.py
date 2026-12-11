@@ -1,12 +1,14 @@
 """
-Payload databases for vulnerability testing.
+Payload data access.
 
-This package contains payloads for various vulnerability types including
-XSS, SQL injection, directory traversal, and other attack vectors.
+Vectors live in ``sentinel_dast/data/payloads/*.json`` and are read through
+``sentinel_dast.core.payload_library``. This package only re-exports the wordlist
+manager, which loads from ``wordlists/`` on disk.
+
+The old ``SQLIPayloads`` / ``XSSPayloads`` classes were removed: their lists could not
+be updated without a code change, and they had drifted from what the engines send.
 """
 
-from .sqli_payloads import SQLIPayloads
 from .wordlists import Wordlists
-from .xss_payloads import XSSPayloads
 
-__all__ = ["XSSPayloads", "SQLIPayloads", "Wordlists"]
+__all__ = ["Wordlists"]

@@ -717,7 +717,11 @@ document.addEventListener('DOMContentLoaded', () => {
         const riskF = (document.getElementById('payload-risk-filter')?.value || 'all').toLowerCase();
 
         const filtered = list.filter(p => {
-            const catOk = activePayloadCategory === 'all' || String(p.category || '').toLowerCase() === activePayloadCategory.toLowerCase();
+            const cat = String(p.category || '').toLowerCase();
+            // "RCE" groups the command-injection and template vectors; the rest map 1:1.
+            const catAliases = { rce: ['command_injection', 'ssti'], lfi: ['lfi'], xss: ['xss'], sqli: ['sqli'] };
+            const wanted = catAliases[activePayloadCategory.toLowerCase()] || [activePayloadCategory.toLowerCase()];
+            const catOk = activePayloadCategory === 'all' || wanted.includes(cat);
             const riskOk = riskF === 'all' || String(p.risk || '').toLowerCase() === riskF;
             const hay = `${p.id || ''} ${p.name || ''} ${p.category || ''} ${(p.target_parameters || []).join(' ')}`.toLowerCase();
             return catOk && riskOk && (!q || hay.includes(q));

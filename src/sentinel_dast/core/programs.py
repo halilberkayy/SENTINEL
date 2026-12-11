@@ -1,0 +1,394 @@
+"""
+Bug bounty program scope — what a program says you may test, enforced locally.
+
+A bounty engagement has rules before it has a target: which domains, which
+wildcards, what is explicitly out of scope, sometimes which requests must carry
+a header that identifies you. Keeping that in a file and checking every URL
+against it is what stops a scan from spending requests on a host the program
+excluded, and what makes a report defensible ("all findings are in scope").
+
+Files live at ``config/programs/<id>.yml``. The format is intentionally small:
+
+    id: optus
+    name: Optus Managed Bug Bounty
+    platform: bugcrowd
+    reward: {min: 150, max: 5000, currency: USD}
+    scope:
+      domains: [optus.com.au]
+      wildcards: ["*.optus.com.au"]
+      urls: ["https://api.optus.com.au/v2"]
+      ips: []
+    exclusions: ["status.optus.com.au", "*.internal.optus.com.au"]
+    required_headers: {X-Bug-Bounty: "handle"}
+    notes: "..."
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+logger = logging.getLogger(__name__)
+
+PROGRAM_DIR = Path("config/programs")
+_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,48}$")
+_HOST_RE = re.compile(r"^(\*\.)?[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
+_IP_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
+
+PLATFORMS = ("bugcrowd", "hackerone", "intigriti", "yeswehack", "self-hosted", "unknown")
+
+
+class ProgramError(ValueError):
+    """Raised when a program file is missing or malformed."""
+
+
+def _clean_host(value: str) -> str:
+    """Normalise a host or pattern: lower-case, no scheme, no trailing dot or slash."""
+    text = str(value).strip().lower()
+    text = re.sub(r"^https?://", "", text)
+    text = text.split("/", 1)[0].split(":", 1)[0]
+    return text.rstrip(".")
+
+
+def _valid_host(value: str) -> bool:
+    if not value or " " in value:
+        return False
+    if _IP_RE.match(value):
+        return True
+    return bool(_HOST_RE.match(value))
+
+
+@dataclass
+class Scope:
+    """What a program allows."""
+
+    domains: list[str] = field(default_factory=list)
+    wildcards: list[str] = field(default_factory=list)
+    urls: list[str] = field(default_factory=list)
+    ips: list[str] = field(default_factory=list)
+
+    def normalised(self) -> Scope:
+        return Scope(
+            domains=sorted({_clean_host(d) for d in self.domains if d}),
+            wildcards=sorted({_clean_host(w) for w in self.wildcards if w}),
+            urls=sorted({u.strip() for u in self.urls if u.strip()}),
+            ips=sorted({i.strip() for i in self.ips if i.strip()}),
+        )
+
+    @property
+    def is_empty(self) -> bool:
+        return not (self.domains or self.wildcards or self.urls or self.ips)
+
+    def hosts(self) -> list[str]:
+        """Every literal host in scope (wildcards stripped), for DNS/HTTP probing."""
+        out: list[str] = []
+        for item in self.domains:
+            out.append(item)
+        for pattern in self.wildcards:
+            out.append(pattern)
+        for url in self.urls:
+            host = _clean_host(url)
+            if host:
+                out.append(host)
+        return list(dict.fromkeys(out))
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "domains": list(self.domains),
+            "wildcards": list(self.wildcards),
+            "urls": list(self.urls),
+            "ips": list(self.ips),
+        }
+
+
+def host_matches(pattern: str, host: str) -> bool:
+    """Match a host against a scope pattern (exact, wildcard, or bare IP)."""
+    host = _clean_host(host)
+    pattern = _clean_host(pattern)
+    if not host or not pattern:
+        return False
+    if pattern.startswith("*."):
+        base = pattern[2:]
+        return host == base or host.endswith("." + base)
+    return host == pattern
+
+
+@dataclass
+class Program:
+    """One bug bounty program and its rules."""
+
+    id: str
+    name: str
+    platform: str = "unknown"
+    url: str = ""
+    reward_min: float = 0.0
+    reward_max: float = 0.0
+    currency: str = "USD"
+    tier: str = "standard"
+    scope: Scope = field(default_factory=Scope)
+    exclusions: list[str] = field(default_factory=list)
+    required_headers: dict[str, str] = field(default_factory=dict)
+    notes: str = ""
+    source_path: str = ""
+
+    # ── Scope evaluation ────────────────────────────────────────────
+    def allows(self, target: str) -> tuple[bool, str]:
+        """
+        Return ``(in_scope, reason)`` for a URL or hostname.
+
+        Exclusions are checked first: programs routinely exclude a host that a
+        wildcard would otherwise cover, and the exclusion is what counts.
+        """
+        host = _clean_host(target)
+        if not host:
+            return False, "target has no host"
+
+        for pattern in self.exclusions:
+            if host_matches(pattern, host):
+                return False, f"{host} is explicitly excluded by the program ({pattern})"
+
+        for pattern in self.scope.wildcards:
+            if host_matches(pattern, host):
+                return True, f"{host} matches wildcard {pattern}"
+        for domain in self.scope.domains:
+            if host_matches(domain, host):
+                return True, f"{host} matches domain {domain}"
+        for ip in self.scope.ips:
+            if host == ip:
+                return True, f"{host} is a listed IP"
+        for url in self.scope.urls:
+            if _clean_host(url) == host:
+                return True, f"{host} is a listed URL host"
+
+        if self.scope.is_empty:
+            return False, "program defines no scope"
+        return False, f"{host} is outside the program scope"
+
+    def scope_domains_for_scanner(self) -> list[str]:
+        """Extra domains the HTTP client may follow, in its ``*.example.com`` form."""
+        extra: list[str] = []
+        for domain in self.scope.domains:
+            extra.append(domain)
+        for wildcard in self.scope.wildcards:
+            extra.append(wildcard)
+        # The HTTP client cannot express exclusions; they are re-checked per finding
+        # against ``Program.allows`` before it is reported.
+        return list(dict.fromkeys(extra))
+
+    def is_excluded(self, target: str) -> bool:
+        host = _clean_host(target)
+        return any(host_matches(pattern, host) for pattern in self.exclusions)
+
+    # ── Serialisation ───────────────────────────────────────────────
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "platform": self.platform,
+            "url": self.url,
+            "reward": {"min": self.reward_min, "max": self.reward_max, "currency": self.currency},
+            "tier": self.tier,
+            "scope": self.scope.to_dict(),
+            "exclusions": list(self.exclusions),
+            "required_headers": dict(self.required_headers),
+            "notes": self.notes,
+            "source_path": self.source_path,
+        }
+
+    def to_yaml_dict(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "id": self.id,
+            "name": self.name,
+            "platform": self.platform,
+            "reward": {"min": self.reward_min, "max": self.reward_max, "currency": self.currency},
+            "scope": self.scope.to_dict(),
+        }
+        if self.url:
+            payload["url"] = self.url
+        if self.tier != "standard":
+            payload["tier"] = self.tier
+        if self.exclusions:
+            payload["exclusions"] = list(self.exclusions)
+        if self.required_headers:
+            payload["required_headers"] = dict(self.required_headers)
+        if self.notes:
+            payload["notes"] = self.notes
+        return payload
+
+    def describe(self) -> str:
+        return (
+            f"{self.name} ({self.platform}) · {len(self.scope.domains)} domain(s), "
+            f"{len(self.scope.wildcards)} wildcard(s), {len(self.exclusions)} exclusion(s)"
+        )
+
+
+def program_from_dict(raw: dict[str, Any], *, source_path: str = "") -> Program:
+    """Build and validate a Program from parsed YAML/JSON."""
+    if not isinstance(raw, dict):
+        raise ProgramError("program file must contain a mapping")
+
+    program_id = str(raw.get("id") or "").strip().lower()
+    if not _ID_RE.match(program_id):
+        raise ProgramError(f"invalid program id {program_id!r}: use lowercase letters, digits, - and _")
+
+    name = str(raw.get("name") or "").strip()
+    if not name:
+        raise ProgramError("program needs a 'name'")
+
+    scope_raw = raw.get("scope") or {}
+    if not isinstance(scope_raw, dict):
+        raise ProgramError("'scope' must be a mapping")
+
+    scope = Scope(
+        domains=[str(d) for d in (scope_raw.get("domains") or [])],
+        wildcards=[str(w) for w in (scope_raw.get("wildcards") or [])],
+        urls=[str(u) for u in (scope_raw.get("urls") or [])],
+        ips=[str(i) for i in (scope_raw.get("ips") or [])],
+    ).normalised()
+
+    for item in [*scope.domains, *scope.wildcards]:
+        if not _valid_host(item):
+            raise ProgramError(f"invalid scope host {item!r}")
+    for item in scope.ips:
+        if not _IP_RE.match(item):
+            raise ProgramError(f"invalid IP {item!r}")
+    if scope.is_empty:
+        raise ProgramError("program scope is empty: add domains, wildcards, urls or ips")
+
+    reward = raw.get("reward") or {}
+    if not isinstance(reward, dict):
+        raise ProgramError("'reward' must be a mapping")
+    reward_min = _number(reward.get("min"))
+    reward_max = _number(reward.get("max"))
+    if reward_max and reward_min > reward_max:
+        raise ProgramError("reward.min is greater than reward.max")
+
+    platform = str(raw.get("platform") or "unknown").lower()
+    if platform not in PLATFORMS:
+        platform = "unknown"
+
+    headers = raw.get("required_headers") or {}
+    if not isinstance(headers, dict):
+        raise ProgramError("'required_headers' must be a mapping")
+
+    exclusions = [_clean_host(e) for e in (raw.get("exclusions") or []) if str(e).strip()]
+    for pattern in exclusions:
+        if not _valid_host(pattern):
+            raise ProgramError(f"invalid exclusion {pattern!r}")
+
+    return Program(
+        id=program_id,
+        name=name,
+        platform=platform,
+        url=str(raw.get("url") or ""),
+        reward_min=reward_min,
+        reward_max=reward_max,
+        currency=str(reward.get("currency") or "USD").upper(),
+        tier=str(raw.get("tier") or "standard").lower(),
+        scope=scope,
+        exclusions=sorted(set(exclusions)),
+        required_headers={str(k): str(v) for k, v in headers.items() if k},
+        notes=str(raw.get("notes") or ""),
+        source_path=source_path,
+    )
+
+
+def _number(value: Any) -> float:
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+class ProgramStore:
+    """Load and persist program files under ``config/programs``."""
+
+    def __init__(self, directory: str | Path | None = None) -> None:
+        self.directory = Path(directory) if directory else PROGRAM_DIR
+        self._cache: dict[str, Program] = {}
+
+    def path_for(self, program_id: str) -> Path:
+        return self.directory / f"{program_id}.yml"
+
+    def list_ids(self) -> list[str]:
+        if not self.directory.is_dir():
+            return []
+        return sorted(path.stem for path in self.directory.glob("*.yml"))
+
+    def load(self, program_id: str) -> Program:
+        """Load one program, raising ProgramError when it is missing or broken."""
+        program_id = program_id.strip().lower()
+        if program_id in self._cache:
+            return self._cache[program_id]
+
+        path = self.path_for(program_id)
+        if not path.is_file():
+            available = ", ".join(self.list_ids()) or "none"
+            raise ProgramError(f"program '{program_id}' not found in {self.directory} (have: {available})")
+
+        try:
+            import yaml
+        except ImportError as exc:  # pragma: no cover - pyyaml is a dependency
+            raise ProgramError("PyYAML is required to read program files") from exc
+
+        try:
+            raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError) as exc:
+            raise ProgramError(f"cannot read {path}: {exc}") from exc
+
+        program = program_from_dict(raw, source_path=str(path))
+        if program.id != program_id:
+            raise ProgramError(f"{path} declares id '{program.id}' but is named '{program_id}'")
+        self._cache[program_id] = program
+        return program
+
+    def load_all(self) -> list[Program]:
+        programs: list[Program] = []
+        for program_id in self.list_ids():
+            try:
+                programs.append(self.load(program_id))
+            except ProgramError as exc:
+                logger.warning("Skipping program %s: %s", program_id, exc)
+        return programs
+
+    def save(self, program: Program) -> Path:
+        """Write a program, validating it first so a broken file never lands."""
+        import yaml
+
+        # Round-trip through the validator so on-disk files are always loadable.
+        program_from_dict(program.to_yaml_dict())
+        self.directory.mkdir(parents=True, exist_ok=True)
+        path = self.path_for(program.id)
+        path.write_text(yaml.safe_dump(program.to_yaml_dict(), sort_keys=False, allow_unicode=True), encoding="utf-8")
+        self._cache[program.id] = program
+        return path
+
+    def delete(self, program_id: str) -> bool:
+        path = self.path_for(program_id)
+        self._cache.pop(program_id, None)
+        if path.is_file():
+            path.unlink()
+            return True
+        return False
+
+
+def scope_hosts_from_url(url: str) -> str:
+    """Host of a URL, for comparing findings against program scope."""
+    parsed = urlparse(url if "://" in url else f"https://{url}")
+    return (parsed.hostname or "").lower().rstrip(".")
+
+
+__all__ = [
+    "PLATFORMS",
+    "Program",
+    "ProgramError",
+    "ProgramStore",
+    "Scope",
+    "host_matches",
+    "program_from_dict",
+    "scope_hosts_from_url",
+]

@@ -1,12 +1,10 @@
-"""
-Unit tests for SQL Injection Scanner module.
-"""
+"""SQL injection engine tests: one per oracle, plus the false-positive guards."""
 
 import json
-from unittest.mock import Mock, patch
 
 import pytest
 
+from sentinel_dast.core.config import Config
 from sentinel_dast.modules.sqli_scanner import SQLIScanner
 
 
@@ -26,137 +24,143 @@ class MockResponse:
 
 
 class MockHTTPClient:
-    """Mock HTTP client for testing."""
+    """Request-recording client that delegates to an app function."""
 
-    def __init__(self, responses=None):
+    def __init__(self, app=None, responses=None):
+        self.app = app
         self.responses = responses or {}
         self.calls = []
-        self.cookie_jar = Mock()
+        self.cookie_jar = None
 
-    async def get(self, url, params=None, headers=None):
-        full_url = url
-        if params:
-            from urllib.parse import urlencode
+    async def get(self, url, params=None, headers=None, **kwargs):
+        self.calls.append(("GET", url, params or {}))
+        if self.app:
+            return self.app(url, params or {})
+        return self.responses.get(url, self.responses.get("default", MockResponse(404)))
 
-            full_url = f"{url}?{urlencode(params)}"
-
-        self.calls.append(("GET", full_url, headers))
-        # Simple exact match or fallback to default
-        return self.responses.get(full_url, self.responses.get("default", MockResponse(404)))
-
-    async def post(self, url, data=None, json=None, headers=None):
+    async def post(self, url, data=None, json=None, headers=None, **kwargs):
         self.calls.append(("POST", url, data or json))
+        if self.app:
+            return self.app(url, data or {})
+        return self.responses.get(url, self.responses.get("default", MockResponse(404)))
+
+    async def put(self, url, **kwargs):
         return self.responses.get(url, self.responses.get("default", MockResponse(404)))
 
 
-class MockConfig:
-    """Mock scanner configuration."""
+def make_scanner(app, waf_bypass: bool = False) -> SQLIScanner:
+    config = Config()
+    config.scanner.enable_waf_bypass = waf_bypass
+    return SQLIScanner(config, MockHTTPClient(app=app))
 
-    def __init__(self):
-        self.scanner = Mock()
-        self.scanner.timeout = 10
-        self.scanner.enable_waf_bypass = False
-        self.scanner.max_concurrency = 5
-        self.network = Mock()
+
+def injectable_app(error_body: str | None = None, columns: int = 2):
+    """Fake app whose `q` input is genuinely injectable."""
+    rows = "<tr><td>1</td><td>Widget</td></tr>"
+
+    shell = "<form action='/search'><input name='q'></form>"
+
+    def app(url, params):
+        q = str(params.get("q", ""))
+        if "SELECT" in q.upper() and "UNION" in q.upper():
+            selected = q.upper().split("SELECT", 1)[1]
+            count = selected.count("NULL") + (1 if "sentrnl" in q else 0)
+            if error_body is not None and count != columns:
+                return MockResponse(500, error_body)
+            body = "sentrnl" if "sentrnl" in q else ""
+            return MockResponse(200, f"{shell}<table><tr><td>{body}</td><td>x</td></tr></table>")
+        squeezed = q.replace(" ", "")
+        if "1=2" in squeezed or "1'='2" in squeezed:
+            rows_out = ""
+        else:
+            rows_out = rows
+        return MockResponse(200, f"{shell}<table>{rows_out}</table>")
+
+    return app
+
+
+def escaped_app(url, params):
+    """Quotes are escaped: nothing is injectable."""
+    return MockResponse(200, "<form action='/search'><input name='q'></form><p>safe</p>")
 
 
 class TestSQLIScanner:
-    """Tests for SQLIScanner module."""
-
-    @pytest.fixture
-    def scanner(self):
-        config = MockConfig()
-        http_client = MockHTTPClient()
-        # Mock payload loading to avoid file I/O dependencies
-        with patch("sentinel_dast.modules.sqli_scanner.SQLIPayloads") as MockPayloads:
-            mock_payloads_instance = MockPayloads.return_value
-            # Mock get_all_payloads to return a list of objects with a payload attribute
-            mock_payload_obj = Mock()
-            mock_payload_obj.payload = "'"
-            mock_payloads_instance.get_all_payloads.return_value = [mock_payload_obj]
-
-            # Start scanner
-            scanner = SQLIScanner(config, http_client)
-            # Ensure payloads are set correctly for test
-            scanner.payloads = mock_payloads_instance
-            return scanner
-
-    def test_initialization(self, scanner):
-        """Test scanner initialization."""
+    def test_initialization(self):
+        scanner = make_scanner(escaped_app)
         assert scanner.name == "SQLIScanner"
-        assert scanner.version == "3.2.0"
-        assert "Error-based SQLi" in scanner.capabilities
+        assert scanner.version == "4.0.0"
+        assert "Boolean differential SQLi" in scanner.capabilities
 
-    def test_error_patterns(self, scanner):
-        """Test that error patterns are defined."""
-        assert "MySQL" in scanner.error_patterns
-        assert "PostgreSQL" in scanner.error_patterns
-        assert len(scanner.error_patterns["MySQL"]) > 0
+    def test_context_families(self):
+        from sentinel_dast.core.injection import InjectionPoint
 
-    @pytest.mark.asyncio
-    async def test_scan_no_params(self, scanner):
-        """Test scanning a URL with no parameters."""
-        url = "http://example.com/"
-        scanner.http_client.responses = {"default": MockResponse(200, "<html><body><h1>Hello</h1></body></html>")}
-
-        result = await scanner.scan(url)
-        assert result["status"] == "Clean"
-        assert result["vulnerabilities"] == []
+        point = InjectionPoint(name="q", location="query", method="GET", url="https://x.test/", query={"q": "1"})
+        families = SQLIScanner._contexts(point)
+        assert "numeric" in families and "string_single_quote" in families
 
     @pytest.mark.asyncio
-    async def test_scan_vulnerable_param(self, scanner):
-        """Test detection of SQLi in a parameter."""
-        url = "http://example.com/check?id=1"
-
-        # Setup responses
-        # 1. Initial check
-        scanner.http_client.responses["http://example.com/check?id=1"] = MockResponse(200, "Normal content")
-
-        # 2. SQLi probe response
-        # The scanner constructs URL: http://example.com/check?id='
-        # (Note: in real execution it might be URL encoded)
-        vuln_url = "http://example.com/check?id=%27"
-        mock_error = 'FATAL:  syntax error at or near "User"'  # PostgreSQL error
-
-        # We need to catch the configured probe.
-        # Since we mocked payloads to return ["'"], it will test with that.
-        scanner.http_client.responses["default"] = MockResponse(200, "Normal")
-        scanner.http_client.responses[vuln_url] = MockResponse(500, f"<html>{mock_error}</html>")
-
-        result = await scanner.scan(url)
-
-        # It won't find it if the mock payload logic didn't match exactly what we set in fixture
-        # But let's verify logic flow
-        assert result is not None
+    async def test_no_inputs_is_clean(self):
+        scanner = make_scanner(escaped_app)
+        result = await scanner.scan("http://example.com/")
+        assert result["status"] in {"Clean", "Unreliable"}
 
     @pytest.mark.asyncio
-    async def test_scan_form_vulnerable(self, scanner):
-        """Test detection of SQLi in a form."""
-        url = "http://example.com/login"
-        form_html = """
-        <html>
-        <body>
-            <form action="/login" method="post">
-                <input type="text" name="username">
-                <input type="password" name="password">
-                <input type="submit">
-            </form>
-        </body>
-        </html>
-        """
+    async def test_error_based_needs_a_new_error(self):
+        def error_app(url, params):
+            q = str(params.get("q", ""))
+            shell = "<form action='/search'><input name='q'></form>"
+            if "'" in q and "1=1" not in q.replace(" ", "") and "1=2" not in q.replace(" ", ""):
+                return MockResponse(500, f"{shell}<pre>Fatal error: SQLSTATE[42000]: Syntax error near ''</pre>")
+            return MockResponse(200, f"{shell}<table><tr><td>1</td></tr></table>")
 
-        scanner.http_client.responses[url] = MockResponse(200, form_html)
-        scanner.http_client.responses["http://example.com/login"] = MockResponse(200, "SQL syntax error in MySQL")
+        scanner = make_scanner(error_app)
+        result = await scanner.scan("https://shop.test/search?q=widget")
+        titles = [v["title"] for v in result["vulnerabilities"]]
+        assert any("Error-based" in title for title in titles), titles
+        error_finding = next(v for v in result["vulnerabilities"] if "Error-based" in v["title"])
+        assert error_finding["evidence"]["db_error"]
 
-        result = await scanner.scan(url)
+    @pytest.mark.asyncio
+    async def test_error_already_in_baseline_is_not_a_finding(self):
+        """A stack-trace footer on every page must not become injection proof."""
+        scanner = make_scanner(baseline_error_app)
+        result = await scanner.scan("https://shop.test/search?q=widget")
+        assert not [v for v in result["vulnerabilities"] if "Error-based" in v["title"]]
 
-        # Ideally this should find something if logic holds
-        # Since we just want to ensure code runs without error and exercises the path:
-        assert result["status"] in ["Clean", "Vulnerable"]
+    @pytest.mark.asyncio
+    async def test_boolean_pair_proves_injection(self):
+        scanner = make_scanner(injectable_app())
+        result = await scanner.scan("https://shop.test/search?q=widget")
+        boolean = [v for v in result["vulnerabilities"] if v["type"] == "sqli_blind"]
+        assert boolean, result["vulnerabilities"]
+        evidence = boolean[0]["evidence"]
+        assert evidence["false_payload"] != evidence["payload"]
+        assert evidence["similarity"]["gap_false"] > evidence["similarity"]["gap_true"]
 
-    def test_extract_params(self, scanner):
-        """Test parameter extraction."""
-        url = "http://example.com/?id=1&search=test"
-        params = scanner._extract_params(url)
-        assert params["id"] == "1"
-        assert params["search"] == "test"
+    @pytest.mark.asyncio
+    async def test_union_confirms_with_marker(self):
+        error = "The used SELECT statements have a different number of columns"
+        scanner = make_scanner(injectable_app(error_body=error, columns=2))
+        result = await scanner.scan("https://shop.test/search?q=widget")
+        union = [v for v in result["vulnerabilities"] if "UNION" in v["title"]]
+        assert union, [v["title"] for v in result["vulnerabilities"]]
+        assert union[0]["evidence"]["columns"] == 2
+
+    @pytest.mark.asyncio
+    async def test_static_page_text_is_not_reflection(self):
+        def app(url, params):
+            return MockResponse(200, "<table>root:</table><form action='/s'><input name='q'></form>")
+
+        scanner = make_scanner(app)
+        result = await scanner.scan("https://shop.test/search?q=widget")
+        assert result["status"] in {"Clean", "Vulnerable"}
+        for finding in result["vulnerabilities"]:
+            assert finding["evidence"].get("oracle") != "marker_reflection" or finding["type"] != "sqli_blind"
+
+
+def baseline_error_app(url, params):
+    q = str(params.get("q", ""))
+    footer = "<footer>Warning: mysqli_fetch_assoc() expects parameter 1 to be mysqli_result</footer>"
+    if "'" in q:
+        return MockResponse(200, f"<table>{footer}</table>")
+    return MockResponse(200, f"<form action='/s'><input name='q'></form>{footer}")

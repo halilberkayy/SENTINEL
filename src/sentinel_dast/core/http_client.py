@@ -105,6 +105,12 @@ class HTTPClient:
         self._scope_host: str | None = None
         self._scope_domains: list[str] = []
         self._blocked_hosts: set[str] = set()
+        # Extra headers on every request, e.g. an Authorization bearer for an
+        # authenticated engagement. Set by ``set_auth_headers``.
+        self._auth_headers: dict[str, str] = {}
+        self._auth_cookies: dict[str, str] = {}
+        # Surface discovery follows same-host links when the engine enables this.
+        self._crawl: bool = False
 
         # Enhanced connection pooling with optimizations
         self.connector_settings = {
@@ -133,6 +139,17 @@ class HTTPClient:
         self._scope_host = host.lower().rstrip(".")
         self._scope_domains = list(extra_domains or [])
         self._blocked_hosts.clear()
+
+    def set_auth_headers(self, headers: dict[str, str] | None, cookies: dict[str, str] | None = None) -> None:
+        """Send these headers/cookies with every request (authenticated scanning)."""
+        self._auth_headers = {str(k): str(v) for k, v in (headers or {}).items() if k and v}
+        self._auth_cookies = {str(k): str(v) for k, v in (cookies or {}).items() if k}
+
+    def get_auth_headers(self) -> dict[str, str]:
+        return dict(self._auth_headers)
+
+    def get_auth_cookies(self) -> dict[str, str]:
+        return dict(self._auth_cookies)
 
     def enable_stealth(self):
         """Compatibility flag. Requests are not rewritten."""
@@ -184,6 +201,14 @@ class HTTPClient:
 
         kwargs.setdefault("allow_redirects", True)
         kwargs.setdefault("max_redirects", self.config.max_redirects)
+
+        if self._auth_headers:
+            merged = {**self._auth_headers, **{str(k): v for k, v in dict(kwargs.get("headers") or {}).items()}}
+            kwargs["headers"] = merged
+        if self._auth_cookies:
+            cookie_header = "; ".join(f"{k}={v}" for k, v in self._auth_cookies.items())
+            merged = {**{str(k): v for k, v in dict(kwargs.get("headers") or {}).items()}, "Cookie": cookie_header}
+            kwargs["headers"] = merged
 
         for attempt in range(self.config.max_retries + 1):
             try:

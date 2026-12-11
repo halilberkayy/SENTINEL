@@ -171,13 +171,22 @@ def campaign_verify(campaign_id: str, target: str, modules: str):
 
 
 def _engagement_profiles() -> dict[str, dict]:
-    from sentinel_dast.core.scan_templates import API_MODULES, BOUNTY_MODULES, CONFIG_MODULES, RECON_MODULES
+    from sentinel_dast.core.scan_templates import (
+        API_MODULES,
+        BOUNTY_EXTENDED_MODULES,
+        BOUNTY_MODULES,
+        CONFIG_MODULES,
+        INJECTION_MODULES,
+        RECON_MODULES,
+    )
 
     return {
         "bounty": {"name": "Bounty baseline", "modules": list(BOUNTY_MODULES)},
+        "bounty_full": {"name": "Bounty extended", "modules": list(BOUNTY_EXTENDED_MODULES)},
         "recon": {"name": "Recon", "modules": list(RECON_MODULES)},
         "api": {"name": "API", "modules": list(API_MODULES)},
         "config": {"name": "Configuration", "modules": list(CONFIG_MODULES)},
+        "injection": {"name": "Injection suite", "modules": list(INJECTION_MODULES)},
     }
 
 
@@ -185,7 +194,7 @@ def _engagement_profiles() -> dict[str, dict]:
 @click.option(
     "--profile",
     "-p",
-    type=click.Choice(["bounty", "recon", "api", "config"]),
+    type=click.Choice(["bounty", "bounty_full", "recon", "api", "config", "injection"]),
     required=True,
     help="Engagement profile",
 )
@@ -268,8 +277,86 @@ def _display_redteam_results(results, summary, profile_data):
 
 @click.group()
 def payload():
-    """Build and mutate payloads."""
+    """Browse, build, and mutate attack payloads."""
     pass
+
+
+@payload.command("list")
+@click.option("--category", "-c", default=None, help="Category: sqli, xss, ssrf, lfi, xxe, ssti, nosqli, crlf, ...")
+@click.option("--tag", "-t", default=None, help="Only vectors carrying this tag (e.g. waf-bypass, oob)")
+@click.option("--search", "-s", default=None, help="Substring search across id, name and payload")
+@click.option("--limit", "-n", default=40, show_default=True, help="Max rows to print")
+def payload_list(category: str | None, tag: str | None, search: str | None, limit: int):
+    """List vectors from data/payloads/*.json with their oracle."""
+    from sentinel_dast.core.payload_manager import PayloadManager
+
+    manager = PayloadManager()
+    rows = manager.get_payloads_by_category(category) if category else manager.payloads
+    if tag:
+        rows = [row for row in rows if tag.lower() in [t.lower() for t in row["tags"]]]
+    if search:
+        needle = search.lower()
+        rows = [
+            row
+            for row in rows
+            if needle in row["id"].lower() or needle in row["name"].lower() or needle in row["payload"].lower()
+        ]
+
+    table = Table(title=f"Payloads ({len(rows)} matched)")
+    table.add_column("ID", style="cyan", width=30)
+    table.add_column("Category", width=16)
+    table.add_column("Risk", width=9)
+    table.add_column("Oracle", width=16)
+    table.add_column("Payload", style="white")
+
+    for row in rows[:limit]:
+        severity_style = {"critical": "bold red", "high": "red", "medium": "yellow"}.get(row["risk"], "white")
+        table.add_row(
+            row["id"],
+            row["category"],
+            f"[{severity_style}]{row['risk']}[/{severity_style}]",
+            row["oracle"] or "manual",
+            row["payload"][:70],
+        )
+    console.print(table)
+    if len(rows) > limit:
+        console.print(f"[dim]Showing {limit} of {len(rows)}. Narrow with --category/--tag/--search.[/dim]")
+
+
+@payload.command("stats")
+def payload_stats():
+    """Show payload counts per category and how many vectors are automatically provable."""
+    from sentinel_dast.core.payload_library import get_payload_library
+
+    stats = get_payload_library().stats()
+    table = Table(title="Payload Library")
+    table.add_column("Category", style="cyan")
+    table.add_column("Vectors", justify="right")
+
+    for category, count in sorted(stats["categories"].items()):
+        table.add_row(category, str(count))
+    console.print(table)
+    console.print(
+        f"[white]{stats['total']}[/white] vectors, "
+        f"[green]{stats['provable']}[/green] with an automatic oracle, "
+        f"[yellow]{stats['oob']}[/yellow] OOB, "
+        f"[magenta]{stats['waf_bypass']}[/magenta] WAF-bypass."
+    )
+
+
+@payload.command("guide")
+@click.argument("payload_id")
+def payload_guide(payload_id: str):
+    """Show how to use one vector, including its pair or bypass notes."""
+    from sentinel_dast.core.payload_manager import PayloadManager
+
+    guide = PayloadManager().get_attack_guide(payload_id)
+    if not guide:
+        console.print(f"[red]Unknown payload id: {payload_id}[/red]")
+        sys.exit(1)
+
+    body = "\n".join(f"[cyan]{key}:[/cyan] {value}" for key, value in guide.items() if value)
+    console.print(Panel(body, title=guide["Title"], border_style="red"))
 
 
 @payload.command("build")
