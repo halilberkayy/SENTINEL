@@ -9,6 +9,7 @@ import pytest
 from sentinel_dast.core.config import Config
 from sentinel_dast.modules.blind_xss_scanner import BlindXSSScanner
 from sentinel_dast.modules.cache_poisoning_scanner import CachePoisoningScanner
+from sentinel_dast.modules.crlf_scanner import CRLFScanner
 from sentinel_dast.modules.email_security_scanner import EmailSecurityScanner
 from sentinel_dast.modules.idor_scanner import IDORScanner
 from sentinel_dast.modules.oauth_scanner import OAuthScanner
@@ -323,3 +324,79 @@ class TestEmailSecurity:
         self._patch_dns(monkeypatch, ["v=spf1 -all"], ["v=DMARC1; p=none"], ["10 mx"], ["s1"])
         result = await EmailSecurityScanner(config(), None).scan("https://weak.test/")
         assert any("p=none" in v["title"] for v in result["vulnerabilities"])
+
+
+class TestCRLFBodyReflectionIsNotAFinding:
+    """A marker echoed in the body is the payload itself, not CRLF injection."""
+
+    @pytest.mark.asyncio
+    async def test_body_echo_alone_is_clean(self):
+        def get(url, params=None, headers=None):
+            nxt = (params or {}).get("next", "")
+            return Resp(200, f"<form action='/go'><input name='next'></form><p>{nxt}</p>")
+
+        result = await CRLFScanner(config(), Client(get=get)).scan("https://x.test/go?next=/home")
+        assert result["status"] == "Clean"
+        assert result["vulnerabilities"] == []
+
+    @pytest.mark.asyncio
+    async def test_header_placement_is_proven(self):
+        def get(url, params=None, headers=None):
+            nxt = (params or {}).get("next", "")
+            if "sentinel" in nxt.lower():
+                return Resp(302, "", {"location": nxt})
+            return Resp(200, "<form action='/go'><input name='next'></form>")
+
+        result = await CRLFScanner(config(), Client(get=get)).scan("https://x.test/go?next=/home")
+        assert result["status"] == "Vulnerable"
+        assert result["vulnerabilities"][0]["evidence"]["in_header"] is True
+
+
+class TestThrottleHandling:
+    """A 429 must come back as a response, and Retry-After must be honoured."""
+
+    def test_retry_after_is_parsed_and_capped(self):
+        from sentinel_dast.core.http_client import _retry_after
+
+        assert _retry_after({"Retry-After": "7"}) == 7.0
+        assert _retry_after({"retry-after": "9999"}) == 30.0
+        assert _retry_after({"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}) is None
+        assert _retry_after({}) is None
+
+    def test_throttled_reason(self):
+        from sentinel_dast.core.http_client import throttled_reason
+
+        def resp(status, headers):
+            return type("R", (), {"status": status, "headers": headers})()
+
+        assert throttled_reason(resp(429, {})) == "rate limited (HTTP 429)"
+        assert throttled_reason(resp(503, {"Retry-After": "5"})) is not None
+        assert throttled_reason(resp(200, {})) is None
+
+
+class TestEmailUsesRegistrableDomain:
+    def test_www_uses_the_apex_records(self):
+        from sentinel_dast.modules.email_security_scanner import _registered_domain
+
+        assert _registered_domain("www.nubank.com.br") == "nubank.com.br"
+        assert _registered_domain("api.planethoster.net") == "planethoster.net"
+        assert _registered_domain("a.b.co.uk") == "b.co.uk"
+        assert _registered_domain("localhost") == "localhost"
+
+    @pytest.mark.asyncio
+    async def test_www_host_reads_apex_spf(self, monkeypatch):
+        import sentinel_dast.modules.email_security_scanner as module
+
+        seen = []
+
+        def fake_txt(name):
+            seen.append(name)
+            return ["v=spf1 -all"] if name == "nubank.com.br" else ["v=DMARC1; p=reject"]
+
+        monkeypatch.setattr(module, "_txt_records", fake_txt)
+        monkeypatch.setattr(module, "_mx_records", lambda domain: ["10 mx"])
+        monkeypatch.setattr(module, "_dkim_selectors", lambda domain: ["s1"])
+
+        result = await EmailSecurityScanner(config(), None).scan("https://www.nubank.com.br/")
+        assert "nubank.com.br" in seen
+        assert result["status"] == "Clean"

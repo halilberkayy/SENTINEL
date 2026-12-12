@@ -28,7 +28,7 @@ from .base_scanner import BaseScanner, Vulnerability
 
 logger = logging.getLogger(__name__)
 
-MAX_POINTS = 15
+MAX_POINTS = 8
 
 # Headers required by the respective metadata services.
 _METADATA_HEADERS: tuple[tuple[str, dict[str, str]], ...] = (

@@ -36,6 +36,9 @@ class ScannerConfig:
     enable_ua_rotation: bool = True
     enable_false_positive_reduction: bool = True
     scan_depth: int = 3
+    # Wall-clock budget per module. Probes stop opening new inputs when it is spent,
+    # so one slow or rate-limited host cannot stall a whole scan.
+    module_budget_seconds: float = 45.0
 
 
 @dataclass

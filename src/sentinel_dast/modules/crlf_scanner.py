@@ -87,7 +87,7 @@ class CRLFScanner(BaseScanner):
                     break
 
             self._update_progress(progress_callback, 100, "completed")
-            status = "Vulnerable" if any(v.confidence == "firm" for v in vulnerabilities) else "Clean"
+            status = "Vulnerable" if vulnerabilities else "Clean"
             return self._format_result(
                 status,
                 f"Tested {len(points)} inputs; {len(vulnerabilities)} header findings.",
@@ -114,26 +114,23 @@ class CRLFScanner(BaseScanner):
 
             marker = _marker_from(record.payload)
             header_hit = _header_contains(response, marker, baseline)
-            body_hit = marker in (response.body or "") and marker not in (baseline.body or "")
 
-            if not header_hit and not body_hit:
+            # A body echo of the marker is not CRLF injection: the marker is part of
+            # the payload, so every page that reflects input "reflects" it. Only the
+            # marker landing in a *header* proves the CRLF was interpreted.
+            if not header_hit:
                 continue
 
-            confidence = "firm" if header_hit else "tentative"
-            title = (
-                f"CRLF injection into a response header ({record.name})"
-                if header_hit
-                else f"CRLF sequence reflected in the body ({record.name})"
-            )
+            confidence = "firm"
+            title = f"CRLF injection into a response header ({record.name})"
             found.append(
                 self._create_vulnerability(
                     title=title,
                     description=(
-                        f"{point.label()} put the injected marker into "
-                        f"{'a response header' if header_hit else 'the response body'}. "
-                        "Header placement is what allows response splitting."
+                        f"{point.label()} put the injected marker into a response header. "
+                        "Header placement is what allows response splitting and injected cookies."
                     ),
-                    severity=record.severity if header_hit else "low",
+                    severity=record.severity,
                     type="crlf_injection",
                     evidence={
                         **point.to_dict(),

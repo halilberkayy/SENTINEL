@@ -6,9 +6,15 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
+from ..core.proof import Budget
 from .base_scanner import BaseScanner, Vulnerability
 
 logger = logging.getLogger(__name__)
+
+
+def _budget_seconds(config: object) -> float:
+    """Per-module wall-clock budget from config (scanner.module_budget_seconds)."""
+    return float(getattr(getattr(config, "scanner", None), "module_budget_seconds", 45.0))
 
 
 class OpenRedirectScanner(BaseScanner):
@@ -82,7 +88,11 @@ class OpenRedirectScanner(BaseScanner):
             total_tests = len(target_params) * len(payloads)
             processed = 0
 
+            budget = Budget(_budget_seconds(self.config))
             for param in target_params:
+                if budget.exhausted:
+                    logger.info("Open redirect budget spent after %ss", round(budget.elapsed))
+                    break
                 for payload_info in payloads:
                     payload = payload_info["payload"]
                     technique = payload_info["technique"]

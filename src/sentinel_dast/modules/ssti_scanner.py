@@ -27,7 +27,7 @@ from .base_scanner import BaseScanner, Vulnerability
 
 logger = logging.getLogger(__name__)
 
-MAX_POINTS = 15
+MAX_POINTS = 8
 # Two different arithmetic answers: an echo returns both unchanged, an engine evaluates.
 CONFIRM_EXPRESSIONS: tuple[tuple[str, str, str], ...] = (
     ("{{%d*%d}}", "{{A}}", "algebra"),

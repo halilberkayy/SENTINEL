@@ -43,7 +43,10 @@ class EmailSecurityScanner(BaseScanner):
 
     async def scan(self, url: str, progress_callback: Callable | None = None) -> dict[str, Any]:
         """Resolve the four record families and grade each one."""
-        domain = (urlparse(url if "://" in url else f"https://{url}").hostname or "").lower().rstrip(".")
+        host = (urlparse(url if "://" in url else f"https://{url}").hostname or "").lower().rstrip(".")
+        # Records live on the registrable domain: www.example.com uses example.com's SPF,
+        # DMARC and MX. Checking the host itself reports "missing" for every www site.
+        domain = _registered_domain(host)
         logger.info("Email security scan starting for %s", domain)
         if not domain:
             return self._format_result("Error", "Target has no hostname.", [])
@@ -92,6 +95,34 @@ class EmailSecurityScanner(BaseScanner):
         except Exception as exc:  # noqa: BLE001
             logger.exception("Email security scan failed: %s", exc)
             return self._format_result("Error", f"Internal error: {exc}", [])
+
+
+def _registered_domain(host: str) -> str:
+    """Best-effort registrable domain: drop leading labels down to the last two."""
+    if not host or host.replace(".", "").isdigit():
+        return host
+    parts = host.split(".")
+    if len(parts) <= 2:
+        return host
+    # Two-label public suffixes that appear in practice (co.uk, com.br, com.au, ...).
+    if len(parts) >= 3 and f"{parts[-2]}.{parts[-1]}" in {
+        "co.uk",
+        "org.uk",
+        "com.br",
+        "com.au",
+        "co.nz",
+        "co.za",
+        "co.jp",
+        "com.mx",
+        "com.tr",
+        "com.cn",
+        "com.sg",
+        "co.in",
+        "com.ar",
+        "com.co",
+    }:
+        return ".".join(parts[-3:])
+    return ".".join(parts[-2:])
 
 
 # ── Record grading ───────────────────────────────────────────────────

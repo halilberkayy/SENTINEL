@@ -28,6 +28,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   observations, and a prioritised test plan naming the module that proves each class.
   Output goes to `Bugcrowd/`, which is gitignored: engagement notes, not source.
 
+### Fixed (found while running the engines against a rate-limited host)
+
+- **HTTP 429 stopped a scan.** The retry path never read the response body, so each
+  retry leaked a connection until the pool was exhausted and every later request
+  failed; `Retry-After` was ignored and the response was lost after the last attempt.
+  The body is now read, `Retry-After` is honoured (capped at 30 s), and the final
+  throttled response is returned instead of discarded. `retry_count` is in the stats.
+- **CRLF body reflection was reported as CRLF injection.** The marker is part of the
+  payload, so any page that echoes input "reflected" it. Only a marker that lands in a
+  response header counts now, and the module's status follows its findings.
+- **`javascript:` URI in a `value=""` attribute counted as XSS.** A javascript: URI
+  only fires in a URL-bearing attribute (`href`, `src`, `action`, ...). The proof now
+  reads the attribute name, which removes a false positive on Rails form re-rendering.
+- **Email posture checked the host, not the registrable domain.** `www.nubank.com.br`
+  reported "no SPF/DMARC" while the records sit on `nubank.com.br`.
+- **One slow host could stall a scan.** Engines now take a per-module wall-clock budget
+  (`scanner.module_budget_seconds`, default 45 s) and stop opening new inputs when it is
+  spent, instead of probing every input with every vector regardless of time.
+
 ### Fixed
 
 - `injection._deep_set` returned the inner dict, so a nested JSON body lost every other

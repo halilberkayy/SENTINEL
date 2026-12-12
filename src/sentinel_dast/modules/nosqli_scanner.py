@@ -22,7 +22,7 @@ from .base_scanner import BaseScanner, Vulnerability
 
 logger = logging.getLogger(__name__)
 
-MAX_POINTS = 15
+MAX_POINTS = 8
 
 
 class NoSQLInjectionScanner(BaseScanner):

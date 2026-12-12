@@ -24,12 +24,18 @@ from typing import Any
 
 from ..core.injection import InjectionPoint, discover_surface, prioritise
 from ..core.payload_library import payloads_for
-from ..core.proof import Response, capture, reflection_proof
+from ..core.proof import Budget, Response, capture, reflection_proof
 from .base_scanner import BaseScanner, Vulnerability
 
 logger = logging.getLogger(__name__)
 
-MAX_POINTS = 15
+
+def _budget_seconds(config: object) -> float:
+    """Per-module wall-clock budget from config (scanner.module_budget_seconds)."""
+    return float(getattr(getattr(config, "scanner", None), "module_budget_seconds", 45.0))
+
+
+MAX_POINTS = 8
 MAX_PAYLOADS_PER_CONTEXT = 6
 
 # Parameter-name families and the payload contexts each warrants.
@@ -121,8 +127,12 @@ class XSSScanner(BaseScanner):
                     "Unreliable", f"Baseline returned HTTP {baseline.status or 'error'}.", [], baseline.to_evidence()
                 )
 
+            budget = Budget(_budget_seconds(self.config))
             if points:
                 for index, point in enumerate(points):
+                    if budget.exhausted:
+                        logger.info("XSS budget spent after %ss", round(budget.elapsed))
+                        break
                     self._update_progress(
                         progress_callback, 10 + int(index / len(points) * 60), f"Testing {point.label()}"
                     )

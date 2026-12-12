@@ -25,7 +25,7 @@ from .base_scanner import BaseScanner, Vulnerability
 
 logger = logging.getLogger(__name__)
 
-MAX_POINTS = 20
+MAX_POINTS = 10
 
 # Small, broadly-surviving loaders. Each carries CANARY, replaced per input.
 PAYLOADS: tuple[tuple[str, str], ...] = (

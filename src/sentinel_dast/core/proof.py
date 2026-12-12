@@ -219,6 +219,16 @@ def locate_reflection(body: str, needle: str) -> tuple[int, str]:
     return idx, "html"
 
 
+_ATTR_NAME_BEFORE_RE = re.compile(r"([\w:-]+)\s*=\s*[\"']?\s*$")
+
+
+def _attribute_name_at(body: str, index: int) -> str:
+    """Name of the attribute whose value contains ``index`` ('' when not in one)."""
+    head = body[max(0, index - 120) : index]
+    match = _ATTR_NAME_BEFORE_RE.search(head)
+    return match.group(1).lower() if match else ""
+
+
 def is_escaped(body: str, needle: str) -> bool:
     """True when only an escaped form of the needle is present."""
     if needle in body:
@@ -281,10 +291,13 @@ def reflection_proof(
         return Proof(False, "reflection", 0.1, evidence={"context": found_context}, note=note)
 
     if expected == "url" and "javascript:" in payload.lower():
-        # A javascript: URI only fires where the browser reads a URL, i.e. in an
-        # href/src attribute. Being reflected in the body text is not enough.
-        confidence = 0.8 if found_context.startswith("attribute") else 0.2
-        note = "javascript: URI outside a URL attribute" if confidence < 0.7 else ""
+        # A javascript: URI only fires where the browser reads a URL: href, src,
+        # action. Inside value="" of a text input it is inert text, which is why a
+        # plain "reflected in an attribute" match reported a false XSS here.
+        attribute = _attribute_name_at(body, idx)
+        url_attribute = attribute in {"href", "src", "action", "formaction", "data", "poster", "srcdoc"}
+        confidence = 0.8 if url_attribute else 0.2
+        note = "" if url_attribute else f"javascript: URI inside '{attribute or 'unknown'}', not a URL attribute"
     elif found_context == "html":
         # A payload with no markup of its own (a bare word) proves nothing in an
         # HTML body: it would render as text either way.
@@ -691,6 +704,32 @@ async def measure_jitter(send: Any, samples: int = 3) -> float:
     return round(statistics.median(times), 3) if times else 0.0
 
 
+class Budget:
+    """
+    Wall-clock budget for one module run.
+
+    A scan that probes 25 inputs with 40 vectors each takes minutes on a slow or
+    rate-limited host, and every later module inherits the delay. Each engine takes
+    a budget and stops opening new inputs when it is spent, so a scan finishes in
+    bounded time and still reports what it proved.
+    """
+
+    def __init__(self, seconds: float = 90.0) -> None:
+        self.seconds = seconds
+        self.started = time.monotonic()
+
+    @property
+    def elapsed(self) -> float:
+        return time.monotonic() - self.started
+
+    @property
+    def exhausted(self) -> bool:
+        return self.elapsed >= self.seconds
+
+    def remaining(self) -> float:
+        return max(0.0, self.seconds - self.elapsed)
+
+
 def summarise(responses: Iterable[Response]) -> dict[str, Any]:
     """Compact diagnostic block for evidence payloads."""
     items = list(responses)
@@ -702,6 +741,7 @@ def summarise(responses: Iterable[Response]) -> dict[str, Any]:
 
 
 __all__ = [
+    "Budget",
     "BooleanResult",
     "ColumnResult",
     "Proof",

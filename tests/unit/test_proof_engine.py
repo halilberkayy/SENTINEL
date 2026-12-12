@@ -184,3 +184,25 @@ class TestMarkerEchoGuard:
     def test_script_expression_not_treated_as_echo(self):
         """49 never appears in the payload, so the echo guard cannot hide a real hit."""
         assert marker_proof("49", ["49"], baseline=Response(200, "x"), sent_payload="{{7*7}}").proven
+
+
+class TestJavascriptUriContext:
+    """A javascript: URI only fires in a URL-bearing attribute."""
+
+    def test_value_attribute_is_inert(self):
+        body = '<input name="first_name" value="javascript:alert(1)">'
+        proof = reflection_proof(body, "javascript:alert(1)", context="url")
+        assert not proof.proven
+        assert "not a URL attribute" in proof.note
+
+    def test_href_attribute_fires(self):
+        body = '<a href="javascript:alert(1)">go</a>'
+        assert reflection_proof(body, "javascript:alert(1)", context="url").proven
+
+    def test_src_attribute_fires(self):
+        body = '<iframe src="javascript:alert(1)"></iframe>'
+        assert reflection_proof(body, "javascript:alert(1)", context="url").proven
+
+    def test_plain_text_is_inert(self):
+        body = "<p>javascript:alert(1)</p>"
+        assert not reflection_proof(body, "javascript:alert(1)", context="url").proven

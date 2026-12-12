@@ -456,6 +456,15 @@ class ScannerEngine:
 
         finally:
             await self.http_client.close()
+            # The client may have been replaced with a stub (tests, plugins); close it too.
+            closer = getattr(self.http_client, "close", None)
+            if closer is not None:
+                try:
+                    result = closer()
+                    if asyncio.iscoroutine(result):
+                        await result
+                except Exception:  # noqa: BLE001 - cleanup must not mask the scan result
+                    pass
             self.end_time = datetime.now(UTC)
 
         return self.results

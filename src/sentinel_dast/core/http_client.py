@@ -71,6 +71,28 @@ def response_reliability(response: Any) -> tuple[bool, str | None]:
     return True, None
 
 
+def _retry_after(headers: Any) -> float | None:
+    """Seconds from a Retry-After header, capped so one hostile value cannot stall a scan."""
+    raw = {str(k).lower(): str(v) for k, v in dict(headers or {}).items()}.get("retry-after")
+    if not raw:
+        return None
+    try:
+        return min(float(raw.strip()), 30.0)
+    except ValueError:
+        return None  # HTTP-date form: fall back to the progressive delay
+
+
+def throttled_reason(response: Any) -> str | None:
+    """Why this response exists if it is a throttle rather than an answer."""
+    status = getattr(response, "status", 0)
+    headers = {str(k).lower(): str(v).lower() for k, v in dict(getattr(response, "headers", {}) or {}).items()}
+    if status == 429:
+        return "rate limited (HTTP 429)"
+    if status == 503 and "retry-after" in headers:
+        return "throttled (HTTP 503 with Retry-After)"
+    return None
+
+
 class RateLimiter:
     """Rate limiter for HTTP requests using a leaky bucket approach."""
 
@@ -101,6 +123,7 @@ class HTTPClient:
         self.rate_limiter = RateLimiter(config.rate_limit)
         self.request_count = 0
         self.error_count = 0
+        self.retry_count = 0
         self.stealth_mode = False
         self._scope_host: str | None = None
         self._scope_domains: list[str] = []
@@ -215,10 +238,24 @@ class HTTPClient:
                 self.request_count += 1
                 async with self.session.request(method, url, **kwargs) as response:
 
-                    # [ADAPTIVE THROTTLING] Check for WAF blocks or Rate Limits
-                    if response.status in [429, 503]:
-                        logger.warning(f"Target is throttling ({response.status}). Engaging cool-down.")
-                        await asyncio.sleep(5 * (attempt + 1))  # Progressive cool-down
+                    # [ADAPTIVE THROTTLING] Check for WAF blocks or Rate Limits.
+                    # The body must be read before retrying: leaving it unread keeps the
+                    # connection checked out, and under burst every retry leaks one until
+                    # the pool is exhausted.
+                    if response.status in (429, 503):
+                        await response.read()
+                        if attempt >= self.config.max_retries:
+                            self.retry_count += 1
+                            return response  # hand the throttled response back, do not lose it
+                        delay = _retry_after(response.headers) or float(5 * (attempt + 1))
+                        logger.warning(
+                            "Target is throttling (%s). Cool-down %.1fs (attempt %d/%d).",
+                            response.status,
+                            delay,
+                            attempt + 1,
+                            self.config.max_retries + 1,
+                        )
+                        await asyncio.sleep(delay)
                         continue  # Retry
 
                     # We consume the response immediately to keep the connection clean
@@ -260,6 +297,7 @@ class HTTPClient:
         return {
             "total_requests": self.request_count,
             "error_count": self.error_count,
+            "retry_count": self.retry_count,
             "success_rate": round(success_rate, 2),
             "stealth_active": self.stealth_mode,
         }
