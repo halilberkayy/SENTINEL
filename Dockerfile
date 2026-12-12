@@ -3,7 +3,7 @@
 # Production-hardened multi-stage Dockerfile
 # =============================================================================
 
-FROM python:3.11-slim AS base
+FROM python:3.13-slim AS base
 
 # Authoritative release version (keep default aligned with pyproject.toml & _version.py)
 ARG SENTINEL_VERSION=6.1.0
