@@ -6,11 +6,24 @@ A scope-locked web security platform split into two tiers: **SENTINEL Core** for
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue.svg)](https://python.org)
 [![License: Dual-Tier](https://img.shields.io/badge/license-Core%20%2B%20Licensed-red.svg)](LICENSE)
 
-[Türkçe README](docs/README.tr.md)
+[Türkçe README](docs/README.tr.md) · [Terms of Use](TERMS_OF_USE.md) · [Security](SECURITY.md) · [Bug bounty workflow](docs/BUG_BOUNTY.md)
 
 > **Authorization notice:** Run SENTINEL only against systems you own, engagements with signed Rules of Engagement (RoE), or hosts explicitly listed in a bug bounty scope. Unauthorized scanning violates computer crime statutes (including CFAA, TCK 243/244, and the Computer Misuse Act). Active testing modules stay locked unless you hold a signed Ed25519 license issued to an authorized operator.
 
 ![SENTINEL Security Operations Console](docs/images/web-interface.png)
+
+## What's in the box
+
+| Area | What you get |
+|---|---|
+| Scanner | 62 modules, six profiles (`bounty`, `bounty_full`, `recon`, `injection`, `api`, `config`), auto mode in the dashboard that chains follow-up modules from what discovery finds, crawling of same-host links and forms |
+| Proof | 206 payload vectors, 188 of them with an automatic oracle (reflection, boolean pair, time delay, column count, OOB, field echo) |
+| Scope | Target-host lock, `--scope` for extra domains, bug bounty program files with exclusions, redirect checks on every hop |
+| Playbooks | 9 multi-stage scenarios (4 Core, 5 Licensed) with false-positive review and an evidence record |
+| Blue Team | Hardening grader, Python AST taint SAST, IaC checks, access log analysis, CISA KEV matching, Sigma/ModSecurity/Nginx rules, SHA-256 evidence vault, incident tracker |
+| Repo audit | `sentinel-audit`: endpoints, SAST, secrets, CI/CD and supply chain across languages, with a CI gate (`--fail-on`) |
+| Output | JSON, SARIF, Markdown, HTML, PDF and plain text exports; a GitHub Action (`action.yml`) for SARIF upload |
+| Interfaces | CLI tools, a local web dashboard, and a JWT/RBAC REST API for team deployments (Docker image included) |
 
 ## How the two tiers work
 
@@ -18,7 +31,11 @@ SENTINEL ships with 62 registered modules.
 
 **SENTINEL Core** runs out of the box with no license key. It covers 21 passive and posture modules (recon, security headers, CORS, misconfiguration, policy files, JavaScript secret detection, cloud storage, dependencies, logging, and passive AI/LLM endpoint exposure) plus the full Blue Team Workbench: HTTP/TLS/DNS/SRI hardening, Python AST taint SAST, Dockerfile/Kubernetes/Terraform IaC checks, Apache/Nginx access log threat analysis, CISA KEV 2026 matching, Sigma/ModSecurity/Nginx rule generation, and a SHA-256 evidence vault with automatic secret redaction.
 
-**SENTINEL Licensed** unlocks the remaining 41 active testing modules and third-party wrappers (`nmap`, `nuclei`, `ffuf`, `gobuster`, `nikto`). Access is enforced inside `ScannerEngine`, the CLI, and the HTTP API via offline Ed25519 tokens (`SENTINEL-LIC-V1`). Licenses support expiration dates, optional domain restrictions (`--domain`), and local revocation.
+**SENTINEL Licensed** enables the remaining 41 modules: 36 active testing modules plus the five third-party tool wrappers (`nmap`, `nuclei`, `ffuf`, `gobuster`, `nikto`). Access is enforced inside `ScannerEngine`, the CLI, and the HTTP API via offline Ed25519 tokens (`SENTINEL-LIC-V1`). Licenses support expiration dates, optional domain restrictions (`--domain`), and local revocation. A domain-restricted license has to cover every `--scope` domain too, through a wildcard, or the scan refuses to start.
+
+## Scope lock
+
+The HTTP client is bound to the target host before any module runs. A request to any other host is dropped before it is sent, and so is a redirect to one: redirects are followed one hop at a time and each hop is checked against the scope. When a redirect moves to a different host inside the scope, the session cookie, the `Authorization` header and every header passed with `--header`/`--bearer` are removed first, so credentials for one host never reach another. An off-scope redirect comes back to the module as the 3xx response itself.
 
 ## Evidence, not guesses
 
@@ -84,9 +101,10 @@ sentinel-playbook run bounty_recon_to_report -u https://www.optus.com.au
 sentinel-program scan optus -p injection --out-file reports/optus.json
 ```
 
-`program scan` refuses an out-of-scope target before sending a request, adds in-scope
-domains as allowed follow hosts, and drops findings whose evidence URL falls outside the
-program (reporting how many it dropped).
+`program scan` refuses an out-of-scope target before sending a request and installs the
+program as a filter on the HTTP client, so excluded hosts receive no traffic even when a
+wildcard covers them or a redirect points there. Findings whose evidence URL falls outside
+the program are dropped as well, and the summary says how many.
 
 Bounty classes covered beyond the injection engines:
 
@@ -132,9 +150,9 @@ pip install -e .
 # Start the local web dashboard (binds to 127.0.0.1:8000 by default)
 python3 web_app.py
 
-# Start the Enterprise REST API (JWT-authenticated; also the Docker default CMD)
+# Start the Enterprise REST API (JWT-authenticated; binds 127.0.0.1:8000 by default)
 scanner-api
-# or: uvicorn sentinel_dast.api.app:app --host 0.0.0.0 --port 8000
+# The Docker image runs: uvicorn sentinel_dast.api.app:app --host 0.0.0.0 --port 8000
 
 # Run a passive baseline scan from the CLI
 sentinel -u https://example.com --profile bounty --no-interactive
@@ -152,7 +170,8 @@ sentinel-audit . --format md --out repo_audit.md --fail-on high
 ### Entry points & security defaults
 
 - **Local Dashboard (`web_app.py` / `sentinel_dast.web.app`)** binds strictly to loopback (`127.0.0.1:8000`) by default. To expose it on a non-loopback interface, you must explicitly opt in (`--allow-remote` or `SENTINEL_WEB_ALLOW_REMOTE=true`) **and** configure `SENTINEL_WEB_AUTH_TOKEN` (minimum 24 characters) or `SENTINEL_JWT_SECRET` / `JWT_SECRET_KEY`; startup and `/api/*` + `/ws` fail closed when authentication is missing.
-- **Enterprise API (`scanner-api` / `sentinel_dast.api.app`)** is the containerized production service (`Dockerfile` default `CMD`), enforcing JWT authentication on `/api/v1/*` and exposing `/health`, `/ready`, `/metrics`, and `/`.
+- **Tokenless local mode is guarded against hostile pages.** A page open in the same browser could otherwise reach `127.0.0.1`. The dashboard answers only requests whose `Host` is a loopback name (add more with `SENTINEL_WEB_ALLOWED_HOSTS`), refuses cross-origin state-changing requests and WebSocket handshakes, and serves every page with a Content-Security-Policy that allows only its own scripts. Values that come from scanned targets are HTML-escaped before they are rendered.
+- **Enterprise API (`scanner-api` / `sentinel_dast.api.app`)** is the containerized production service (`Dockerfile` default `CMD`), enforcing JWT authentication on `/api/v1/*` (missing or invalid tokens get `401`) and exposing `/health`, `/ready`, `/metrics`, and `/`. `scanner-api` binds to `127.0.0.1` unless `SENTINEL_API_HOST` is set; auto-reload is on only with `ENVIRONMENT=development` or `SENTINEL_API_RELOAD=1` (`make run-api` sets the former).
 - **Outbound AI reporting** is disabled by default. Generating AI narratives via `/api/ai/generate` or `AINarrator` requires explicit opt-in (`SENTINEL_AI_OPT_IN=true` and `opt_in_external_ai=true`), and outbound prompts use an allowlisted summary with URL query strings, secrets, raw headers, cookies, and raw evidence stripped. Local exports (`/api/scans/{scan_id}/export` in JSON, SARIF, Markdown, and HTML) remain fully offline.
 
 ### Managing Ed25519 licenses
@@ -194,6 +213,10 @@ poetry run pytest tests/ -o addopts= -q
 ```
 
 Security disclosures: [SECURITY.md](SECURITY.md)
+
+## Terms of use
+
+Using SENTINEL means accepting [TERMS_OF_USE.md](TERMS_OF_USE.md) ([Türkçe](docs/KULLANIM_SARTLARI.md)): written authorization for every target, scope files kept current, licenses not shared, and findings reported to the system owner. The terms summarize the operator duties in the license; where they differ, [LICENSE](LICENSE) governs.
 
 ## License
 

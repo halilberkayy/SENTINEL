@@ -7,14 +7,14 @@ Copyright (c) 2024-2026 Halil Berkay Şahin. All Rights Reserved.
 
 (A) DEFENSIVE & BLUE TEAM TIER (FREE / SOURCE-AVAILABLE)
 Permission is granted, free of charge, to use, inspect, and run the Defensive
-and Blue Team components of this Software (20 passive/posture scanner modules,
+and Blue Team components of this Software (21 passive/posture scanner modules,
 Blue Team Workbench, SAST/IaC analyzer, Access Log Threat Analyzer, CISA KEV
 intelligence, SIEM/WAF Rule Generator, SHA-256 Evidence Vault, and Defensive
 Playbooks) for internal security defense, auditing systems you own, or
 educational research.
 
 (B) OFFENSIVE / ACTIVE ASSESSMENT TIER (COMMERCIAL / AUTHORIZED LICENSE ONLY)
-The Active / Offensive assessment modules (32 active testing modules, 3rd-party
+The Active / Offensive assessment modules (36 active testing modules, 3rd-party
 offensive toolchain wrappers including Nmap/Nuclei/FFuf/Gobuster/Nikto, and
 Licensed Pentest Playbooks) are STRICTLY PROPRIETARY and cryptographically
 gated via Ed25519 digital signatures (`SENTINEL-LIC-V1`).

@@ -48,8 +48,14 @@ advisory today; new code should still aim to type-check cleanly.
    ```python
    "my_scanner": ("sentinel_dast.modules.my_scanner", "MyScanner"),
    ```
-4. Add a unit test under `tests/unit/`.
-5. Return findings through `_create_vulnerability`. Set `severity` yourself.
+4. Classify it in `src/sentinel_dast/core/security/licensing.py`: passive and posture checks
+   go in `DEFENSIVE_MODULES`, anything that sends attack payloads goes in `OFFENSIVE_MODULES`.
+   A unit test fails while a registered module is unclassified.
+5. Send every request through `self.http_client`. That client carries the scope lock, the
+   program filter and the redirect checks; a module that opens its own `aiohttp` session
+   bypasses all three.
+6. Add a unit test under `tests/unit/`.
+7. Return findings through `_create_vulnerability`. Set `severity` yourself.
    The CVSS table fills a score. It does not override that severity.
    Put the URL, status, and the header or path you actually observed in `evidence`.
 
