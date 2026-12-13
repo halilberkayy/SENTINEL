@@ -26,9 +26,9 @@ jobs:
       - name: Install linters
         run: pip install "ruff>=0.8,<0.9" "black>=24.1,<25"
       - name: Ruff (lint)
-        run: ruff check src tests
+        run: ruff check src tests scripts benchmarks
       - name: Black (format check)
-        run: black --check src tests
+        run: black --check src tests scripts benchmarks
       - name: Check requirements.txt drift against poetry.lock
         run: python3 scripts/sync_requirements.py --check
 
@@ -75,6 +75,35 @@ jobs:
           files: ./coverage.xml
           flags: unittests
         continue-on-error: true
+
+  benchmark:
+    name: Detection benchmark (lab)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install runtime deps
+        run: pip install -r requirements.txt
+      - name: Run modules against the vulnerable lab and its safe twins
+        # Recall below 85% or any false positive on a safe twin fails the build.
+        # 85% leaves room for one time-based case to flake on a slow runner.
+        run: >
+          python scripts/benchmark.py --json benchmark.json --markdown benchmark.md
+          --min-recall 0.85 --max-false-positives 0
+      - name: Publish the table
+        if: always()
+        run: test -f benchmark.md && cat benchmark.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: benchmark
+          path: |
+            benchmark.json
+            benchmark.md
 
   security:
     name: Security scan (advisory)

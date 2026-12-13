@@ -77,13 +77,12 @@ class OpenRedirectScanner(BaseScanner):
             self._update_progress(progress_callback, 10, "Discovering redirect parameters")
             discovered_params = await self._discover_parameters(url)
 
-            # Merge with known redirect params
-            all_params = list(set(discovered_params + self.redirect_params))
-
-            # Prioritize known redirect params
-            priority_params = [p for p in all_params if p.lower() in [rp.lower() for rp in self.redirect_params]]
-            other_params = [p for p in all_params if p not in priority_params]
-            target_params = priority_params[:10] + other_params[:5]  # Limit total params
+            # Parameters the target actually uses come first, then common redirect
+            # names. The order is fixed so every run tests the same inputs.
+            discovered = list(dict.fromkeys(discovered_params))[:10]
+            seen = {p.lower() for p in discovered}
+            known = [p for p in self.redirect_params if p.lower() not in seen]
+            target_params = discovered + known[: max(0, 15 - len(discovered))]  # Limit total params
 
             total_tests = len(target_params) * len(payloads)
             processed = 0
@@ -185,7 +184,7 @@ class OpenRedirectScanner(BaseScanner):
         findings = []
 
         try:
-            response = await self._test_payload(url, param, payload, method, follow_redirects=False)
+            response = await self._test_payload(url, param, payload, method, allow_redirects=False)
 
             vulnerable, confidence = self._is_redirect_vulnerable(response, payload)
             if vulnerable:

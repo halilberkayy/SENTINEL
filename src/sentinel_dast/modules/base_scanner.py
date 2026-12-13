@@ -240,7 +240,10 @@ class BaseScanner(ABC):
             # Fallback to common parameters
             params = ["id", "url", "redirect", "page", "file", "path", "q", "search"]
 
-        return list(set(params))
+        # De-duplicate but keep discovery order: query parameters first. A set's
+        # order changes with the process hash seed, which made modules that test
+        # only the first N parameters skip the real ones on some runs.
+        return list(dict.fromkeys(params))
 
     async def _test_payload(self, url: str, param: str, payload: str, method: str = "GET", **kwargs) -> dict[str, Any]:
         """Test a payload on a specific parameter."""

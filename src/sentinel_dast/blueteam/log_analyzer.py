@@ -25,6 +25,11 @@ _COMBINED_LOG_RE = re.compile(
     r'(?P<status>\d{3})\s+(?P<bytes>\S+)(?:\s+"(?P<referer>[^"]*)"\s+"(?P<ua>[^"]*)")?'
 )
 
+_OPEN_REDIRECT_RE = re.compile(
+    r"(?i)[?&](?P<name>[\w.-]*(?:url|next|redirect|return|dest|destination|continue|goto|target|forward)[\w.-]*)"
+    r"=\s*(?P<value>(?:https?:|//|/\\|\\)[^&\s]*)"
+)
+
 _ATTACK_SIGNATURES: list[tuple[str, str, str, str, re.Pattern[str]]] = [
     (
         "SQL Injection Probe",
@@ -32,8 +37,29 @@ _ATTACK_SIGNATURES: list[tuple[str, str, str, str, re.Pattern[str]]] = [
         "T1190",
         "sqli",
         re.compile(
-            r"(?i)(union\s+select|or\s+1\s*=\s*1|sleep\(\d+\)|benchmark\(|information_schema|'--|\bwaitfor\s+delay)"
+            r"(?i)(union\s+(?:all\s+)?select|or\s+1\s*=\s*1|sleep\(\d+\)|benchmark\(|information_schema|'--"
+            r"|\bwaitfor\s+delay|extractvalue\s*\(|updatexml\s*\(|pg_sleep\s*\(|'\s*(?:and|or)\s+[\w'(]"
+            r"|\(\s*select\b|\bselect\s+(?:version|user|database|current_user|@@\w+)\b|['\")]\s*--)"
         ),
+    ),
+    (
+        "Server-Side Template Injection Probe",
+        "high",
+        "T1190",
+        "ssti",
+        re.compile(
+            r"(?i)(\{\{.{0,200}\}\}|\$\{.{0,200}\}|<%=|#\{.{0,200}\}" r"|__(?:class|globals|builtins|subclasses|mro)__)"
+        ),
+    ),
+    (
+        "Open Redirect Probe",
+        "low",
+        "T1566.002",
+        "open_redirect",
+        # An absolute URL in a redirect parameter. Legitimate flows do this too
+        # (return URLs, OAuth redirect_uri), so pass the site's own hosts as
+        # redirect_allow_hosts to keep only redirects that leave them.
+        _OPEN_REDIRECT_RE,
     ),
     (
         "Cross-Site Scripting (XSS) Probe",
@@ -130,11 +156,29 @@ def _parse_log_line(line: str) -> dict[str, Any] | None:
     }
 
 
+def redirect_leaves_allowed_hosts(path: str, allow_hosts: set[str]) -> bool:
+    """True if any redirect parameter in ``path`` points outside ``allow_hosts`` (and their subdomains)."""
+    from urllib.parse import urlsplit
+
+    for match in _OPEN_REDIRECT_RE.finditer(path):
+        value = match.group("value").replace("\\", "/")
+        host = (urlsplit(value if "://" in value else "http:" + value.lstrip(":")).hostname or "").lower()
+        if not host or not any(host == h or host.endswith("." + h) for h in allow_hosts):
+            return True
+    return False
+
+
 def analyze_access_logs(
     log_text: str,
     brute_force_threshold: int = 10,
+    redirect_allow_hosts: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Analyze Apache/Nginx or JSON access logs for active attacks and suspicious IPs."""
+    """Analyze Apache/Nginx or JSON access logs for active attacks and suspicious IPs.
+
+    ``redirect_allow_hosts``: the site's own host names. Redirect parameters that
+    point at them are normal; only redirects leaving them raise an alert.
+    """
+    allow_hosts = {h.strip().lower() for h in (redirect_allow_hosts or []) if h.strip()}
     parsed_lines = 0
     ip_total: Counter[str] = Counter()
     ip_errors: Counter[str] = Counter()
@@ -163,6 +207,8 @@ def analyze_access_logs(
 
         for title, severity, mitre_id, category, pattern in _ATTACK_SIGNATURES:
             if pattern.search(path):
+                if category == "open_redirect" and allow_hosts and not redirect_leaves_allowed_hosts(path, allow_hosts):
+                    continue
                 key = (ip, category)
                 bucket = attack_buckets.setdefault(
                     key,

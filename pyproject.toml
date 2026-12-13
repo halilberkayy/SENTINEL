@@ -139,6 +139,7 @@ sentinel-license = "sentinel_dast.cli.license_cli:license_cli"
 sentinel-playbook = "sentinel_dast.cli.playbook_cli:playbook_cli"
 sentinel-audit = "sentinel_dast.cli.audit_cli:main"
 sentinel-program = "sentinel_dast.cli.program_cli:program_cli"
+sentinel-purple = "sentinel_dast.cli.purple_cli:main"
 
 [tool.black]
 line-length = 120

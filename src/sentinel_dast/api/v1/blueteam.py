@@ -3,6 +3,7 @@ Blue Team API endpoints — IOC lookup, hardening analysis, incident tracking.
 """
 
 import os
+from typing import Any
 
 import structlog
 from fastapi import APIRouter, HTTPException, status
@@ -21,6 +22,7 @@ from sentinel_dast.blueteam.kev_tracker import (
     match_technologies_against_kev,
 )
 from sentinel_dast.blueteam.log_analyzer import analyze_access_logs
+from sentinel_dast.blueteam.purple_loop import evaluate_detection, format_markdown
 from sentinel_dast.core.finding_critic import evaluate_and_correlate_findings
 
 logger = structlog.get_logger()
@@ -318,6 +320,15 @@ class LogAnalyzeRequest(BaseModel):
     log_text: str = Field(..., min_length=1, max_length=2_000_000)
     brute_force_threshold: int = Field(default=10, ge=3, le=1000)
     create_incidents: bool = Field(default=False)
+    redirect_allow_hosts: list[str] = Field(
+        default_factory=list, max_length=100, description="The site's own hosts; redirects to them are not alerts"
+    )
+
+
+class PurpleEvaluateRequest(BaseModel):
+    log_text: str = Field(..., min_length=1, max_length=5_000_000)
+    findings: list[dict] = Field(default_factory=list, max_length=5000)
+    scan_id: str | None = Field(default=None, max_length=200, description="Use the findings of a stored scan")
 
 
 @router.post("/rules/generate")
@@ -332,7 +343,11 @@ async def generate_rules(req: RuleGenerateRequest):
 @router.post("/logs/analyze")
 async def analyze_logs(req: LogAnalyzeRequest):
     """Analyze Apache/Nginx or JSON access logs for active attacks and brute-force bursts."""
-    report = analyze_access_logs(req.log_text, brute_force_threshold=req.brute_force_threshold)
+    report = analyze_access_logs(
+        req.log_text,
+        brute_force_threshold=req.brute_force_threshold,
+        redirect_allow_hosts=req.redirect_allow_hosts,
+    )
     opened_incidents = 0
     if req.create_incidents and report["alerts"]:
         handoff = [
@@ -347,6 +362,27 @@ async def analyze_logs(req: LogAnalyzeRequest):
         opened_incidents = len(opened)
     report["incidents_opened"] = opened_incidents
     return report
+
+
+# ── Purple Team loop ────────────────────────────────────────────────
+
+
+@router.post("/purple/evaluate")
+async def evaluate_purple_loop(req: PurpleEvaluateRequest) -> dict[str, Any]:
+    """Did the log analyzer, Sigma and ModSecurity rules catch the attacks a scan proved?"""
+    findings = list(req.findings)
+    if req.scan_id:
+        from sentinel_dast.core.scan_repository import get_persistent_scan_store
+
+        scan = get_persistent_scan_store().get_scan(req.scan_id)
+        if scan is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scan not found")
+        for result in scan.get("results") or []:
+            findings.extend(v for v in result.get("vulnerabilities") or [] if isinstance(v, dict))
+    if not findings:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="No findings to evaluate")
+    report = evaluate_detection(findings, req.log_text)
+    return {**report.to_dict(), "markdown": format_markdown(report)}
 
 
 # ── CISA KEV 2025/2026 & OWASP 2025 Threat Intelligence ────────────
