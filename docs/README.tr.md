@@ -31,7 +31,7 @@ Kayıtlı 62 modül iki gruba ayrılır.
 
 ## Kapsam kilidi
 
-HTTP istemcisi, hiçbir modül çalışmadan önce hedef hosta bağlanır. Başka bir hosta gidecek istek gönderilmeden düşürülür; oraya yönlendiren bir redirect de öyle. Yönlendirmeler tek tek izlenir ve her adım kapsamla karşılaştırılır. Kapsam içindeki başka bir hosta geçen bir yönlendirmede oturum çerezi, `Authorization` başlığı ve `--header`/`--bearer` ile verilen başlıklar önce silinir; bir hostun kimlik bilgisi diğerine gitmez. Kapsam dışına giden yönlendirme, modüle 3xx yanıtın kendisi olarak döner.
+HTTP istemcisi, hiçbir modül çalışmadan önce hedef hosta bağlanır. Başka bir hosta gidecek istek gönderilmeden düşürülür; oraya yönlendiren bir redirect de öyle. Yönlendirmeler tek tek izlenir ve her adım kapsamla karşılaştırılır. Tek istisna hedefin `www` kardeşi: `example.com` `www.example.com`'a (ya da tersine) yönlendiriyorsa o host da kapsama girer, çünkü aynı site kanonik bir yönlendirmenin arkasındadır. Başka her alan adı için yine `--scope` gerekir ve bir bug bounty program filtresi www kardeşini de reddedebilir. Yönlendirme başka bir hosta geçerse, `https`'ten `http`'ye düşerse ya da port değiştirirse oturum çerezi, `Authorization` başlığı ve `--header`/`--bearer` ile verilen başlıklar önce silinir. Kapsam dışına giden yönlendirme, modüle 3xx yanıtın kendisi olarak döner.
 
 ## Kanıt, tahmin değil
 

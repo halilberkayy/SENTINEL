@@ -377,3 +377,119 @@ def test_dashboard_mitre_matrix_counts_mapped_findings(
     assert data["total_techniques_covered"] >= 1
     initial_access = next(t for t in data["tactics"] if t["id"] == "TA0001")
     assert {"id": "T1189", "name": "Drive-by Compromise", "count": 2} in initial_access["techniques"]
+
+
+# ── apex <-> www canonical redirect stays working ───────────────────
+
+
+class _FakeResponse:
+    def __init__(self, url: str, status: int, location: str | None = None) -> None:
+        from yarl import URL
+
+        self.url = URL(url)
+        self.status = status
+        self.headers = {"Location": location} if location else {}
+
+    async def read(self) -> bytes:
+        return b""
+
+    async def __aenter__(self) -> _FakeResponse:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+
+class _FakeSession:
+    """Answers from a {url: (status, location)} map and records what was sent."""
+
+    def __init__(self, routes: dict[str, tuple[int, str | None]]) -> None:
+        self.routes = routes
+        self.sent: list[tuple[str, dict]] = []
+
+    def request(self, method: str, url: str, **kwargs: object) -> _FakeResponse:
+        self.sent.append((url, dict(kwargs.get("headers") or {})))  # type: ignore[call-overload]
+        status, location = self.routes.get(url, (404, None))
+        return _FakeResponse(url, status, location)
+
+    async def close(self) -> None:
+        return None
+
+
+@pytest.mark.asyncio
+async def test_apex_to_www_redirect_is_followed_with_credentials() -> None:
+    client = _client()
+    client.bind_scope("https://example.com/")
+    client.set_auth_headers({"X-Api-Key": "SECRET"}, {"session": "abc"})
+    client.session = _FakeSession(  # type: ignore[assignment]
+        {
+            "https://example.com/": (301, "https://www.example.com/"),
+            "https://www.example.com/": (200, None),
+            "https://www.example.com/login": (200, None),
+        }
+    )
+
+    response = await client.get("https://example.com/")
+    assert response is not None and response.status == 200
+    sent_to_www = client.session.sent[1]  # type: ignore[attr-defined]
+    assert sent_to_www[0] == "https://www.example.com/"
+    assert sent_to_www[1].get("Cookie") == "session=abc"
+    assert sent_to_www[1].get("X-Api-Key") == "SECRET"
+
+    # Links built from the final URL keep working afterwards.
+    assert client.is_in_scope("https://www.example.com/login")
+    assert (await client.get("https://www.example.com/login")) is not None
+
+
+@pytest.mark.asyncio
+async def test_redirect_to_other_domain_still_stops() -> None:
+    client = _client()
+    client.bind_scope("https://example.com/")
+    client.session = _FakeSession({"https://example.com/": (302, "https://example.co.uk/")})  # type: ignore[assignment]
+    response = await client.get("https://example.com/")
+    assert response is not None and response.status == 302
+    assert len(client.session.sent) == 1  # type: ignore[attr-defined]
+    assert not client.is_in_scope("https://example.co.uk/")
+
+
+@pytest.mark.asyncio
+async def test_program_filter_can_still_exclude_the_www_twin() -> None:
+    client = _client()
+    client.bind_scope("https://example.com/")
+    client.restrict_scope(lambda host: host == "example.com")
+    client.session = _FakeSession({"https://example.com/": (301, "https://www.example.com/")})  # type: ignore[assignment]
+    response = await client.get("https://example.com/")
+    assert response is not None and response.status == 301
+    assert not client.is_in_scope("https://www.example.com/")
+
+
+def test_twin_detection_both_directions() -> None:
+    client = _client()
+    client.bind_scope("https://www.example.com/")
+    assert client._is_www_twin("example.com")
+    assert not client._is_www_twin("api.example.com")
+    client.bind_scope("https://example.com/")
+    assert client._is_www_twin("www.example.com")
+    assert not client._is_www_twin("www.example.com.evil.net")
+
+
+@pytest.mark.asyncio
+async def test_https_to_http_downgrade_drops_credentials_upgrade_keeps_them() -> None:
+    client = _client()
+    client.bind_scope("https://example.com/")
+    client.set_auth_headers({"X-Api-Key": "SECRET"}, {"session": "abc"})
+    client.session = _FakeSession(  # type: ignore[assignment]
+        {
+            "https://example.com/a": (302, "http://example.com/plain"),
+            "http://example.com/plain": (200, None),
+            "http://example.com/b": (301, "https://example.com/secure"),
+            "https://example.com/secure": (200, None),
+        }
+    )
+    await client.get("https://example.com/a")
+    downgraded = client.session.sent[1][1]  # type: ignore[attr-defined]
+    assert "Cookie" not in downgraded and "X-Api-Key" not in downgraded
+
+    await client.get("http://example.com/b")
+    upgraded = client.session.sent[3][1]  # type: ignore[attr-defined]
+    assert upgraded.get("Cookie") == "session=abc" and upgraded.get("X-Api-Key") == "SECRET"

@@ -85,6 +85,14 @@ def _retry_after(headers: Any) -> float | None:
         return None  # HTTP-date form: fall back to the progressive delay
 
 
+def _effective_port(parsed: Any) -> int | None:
+    """Port of a parsed URL, defaulting to 80/443 by scheme."""
+    try:
+        return parsed.port or {"http": 80, "https": 443}.get(parsed.scheme)
+    except ValueError:
+        return None
+
+
 def _without_headers(headers: Any, names: set[str]) -> dict[str, Any]:
     """Copy of ``headers`` without the given (lowercase) header names."""
     return {str(k): v for k, v in dict(headers or {}).items() if str(k).lower() not in names}
@@ -139,6 +147,8 @@ class HTTPClient:
         # program's exclusions. Receives a lowercase hostname.
         self._scope_filter: Callable[[str], bool] | None = None
         self._blocked_hosts: set[str] = set()
+        # The www/apex twin of the target, admitted once the target redirects to it.
+        self._alias_hosts: set[str] = set()
         # Extra headers on every request, e.g. an Authorization bearer for an
         # authenticated engagement. Set by ``set_auth_headers``.
         self._auth_headers: dict[str, str] = {}
@@ -174,6 +184,7 @@ class HTTPClient:
         self._scope_domains = list(extra_domains or [])
         self._scope_filter = None
         self._blocked_hosts.clear()
+        self._alias_hosts = set()
 
     def restrict_scope(self, host_filter: Callable[[str], bool] | None) -> None:
         """Add a host predicate every request (and every redirect hop) must also pass.
@@ -187,15 +198,37 @@ class HTTPClient:
         """True when a request to ``url`` is allowed by the bound scope."""
         if not self._scope_host:
             return True
-        if not host_in_scope(url, self._scope_host, self._scope_domains):
+        host = (urlparse(url).hostname or "").lower().rstrip(".")
+        if host not in self._alias_hosts and not host_in_scope(url, self._scope_host, self._scope_domains):
             return False
         if self._scope_filter is not None:
-            host = (urlparse(url).hostname or "").lower().rstrip(".")
             try:
                 return bool(self._scope_filter(host))
             except Exception:  # noqa: BLE001 - a broken filter fails closed
                 return False
         return True
+
+    def _is_www_twin(self, host: str) -> bool:
+        """True when ``host`` is the target with ``www.`` added or removed."""
+        target = self._scope_host or ""
+        return bool(target) and host != target and (host == "www." + target or target == "www." + host)
+
+    def _admit_redirect_alias(self, url: str) -> bool:
+        """Admit the target's www/apex twin when the target itself redirects there.
+
+        ``example.com`` -> ``www.example.com`` is the same site behind a canonical
+        redirect; refusing it would leave every module looking at a 301. Any other
+        host still needs ``--scope``. A program filter, if installed, still decides.
+        """
+        host = (urlparse(url).hostname or "").lower().rstrip(".")
+        if not self._is_www_twin(host):
+            return False
+        self._alias_hosts.add(host)
+        if self.is_in_scope(url):
+            logger.info("Target redirects to %s; treating it as the same site.", host)
+            return True
+        self._alias_hosts.discard(host)
+        return False
 
     def _note_blocked(self, url: str) -> None:
         blocked = urlparse(url).hostname or url
@@ -317,8 +350,9 @@ class HTTPClient:
         aiohttp's own redirect handling cannot be used here: it would follow a
         Location header to any host, and it forwards every header except
         Authorization. Each hop is therefore checked against the bound scope, and
-        credentials are dropped once a redirect leaves the original host. An
-        off-scope or over-limit redirect returns the 3xx response itself.
+        credentials are dropped once a redirect leaves the site (the target and its
+        www twin), downgrades https to http, or moves to another port. An off-scope
+        or over-limit redirect returns the 3xx response itself.
         """
         assert self.session is not None
         opts = dict(kwargs)
@@ -344,7 +378,7 @@ class HTTPClient:
             next_url = urljoin(str(response.url), location)
             if urlparse(next_url).scheme not in ("http", "https"):
                 return response
-            if not self.is_in_scope(next_url):
+            if not self.is_in_scope(next_url) and not self._admit_redirect_alias(next_url):
                 self._note_blocked(next_url)
                 return response
 
@@ -358,7 +392,14 @@ class HTTPClient:
                 opts["headers"] = _without_headers(opts.get("headers"), {"content-length", "content-type"})
 
             next_host = (urlparse(next_url).hostname or "").lower()
-            if not credentials_dropped and next_host != start_host:
+            same_site = next_host == start_host or {next_host, start_host} <= {
+                self._scope_host or "",
+                *self._alias_hosts,
+            }
+            here, there = urlparse(current_url), urlparse(next_url)
+            downgrade = here.scheme == "https" and there.scheme == "http"
+            port_moved = here.scheme == there.scheme and _effective_port(here) != _effective_port(there)
+            if not credentials_dropped and (not same_site or downgrade or port_moved):
                 opts["headers"] = _without_headers(
                     opts.get("headers"),
                     {"authorization", "cookie", "proxy-authorization"} | {k.lower() for k in self._auth_headers},
