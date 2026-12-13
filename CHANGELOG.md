@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Redirects could leave the scope and carry credentials.** The HTTP client let aiohttp
+  follow `Location` headers to any host, and aiohttp strips only `Authorization`, so the
+  session cookie and `--header` values reached whatever host the target redirected to.
+  Redirects are now followed one hop at a time, each hop is checked against the scope, and
+  cookies plus auth headers are dropped when the host changes. An off-scope redirect
+  returns the 3xx response.
+- **Bug bounty exclusions only filtered findings.** `sentinel-program scan` now installs the
+  program as a host filter on the HTTP client, so excluded hosts get no traffic.
+- **Domain-restricted licenses did not cover `--scope`.** Offensive modules now refuse to run
+  when a `--scope` domain is not covered by a wildcard in the license.
+- **Dashboard XSS from scan data.** Finding titles, descriptions, hardening header values,
+  incident fields, IOC results and AI report text are HTML-escaped before rendering. Inline
+  scripts and `onclick` handlers moved to static files and event listeners, and every page
+  now carries a CSP with `script-src 'self'`.
+- **Tokenless dashboard reachable from other sites.** Local mode now rejects non-loopback
+  `Host` headers (DNS rebinding), cross-origin state-changing requests (CSRF) and
+  cross-origin WebSocket handshakes. `SENTINEL_WEB_ALLOWED_HOSTS` adds trusted host names.
+- **ffuf wordlist path.** A wordlist chosen in the dashboard must be a `.txt` file under
+  `wordlists/` or `output/wordlists/`; any other path is refused.
+
+### Fixed
+
+- The API returned `500` instead of `401` for a missing or invalid bearer token (an
+  `HTTPException` raised inside `BaseHTTPMiddleware` never reached the handlers).
+- `/api/v1/stats` showed system-wide counts to every role. Non-admins now see their own
+  scans only, and `users_count` is admin-only.
+- `/api/mitre/matrix` crashed with `500` once scan history held a mapped finding type.
+  It now returns per-tactic techniques, and the ATT&CK map page falls back to it when the
+  enterprise API is absent.
+- `scanner-api` bound `0.0.0.0` with auto-reload by default. It now binds `127.0.0.1`
+  (`SENTINEL_API_HOST` overrides) and reloads only in development.
+- Rate-limit buckets were kept for every client address forever; refilled buckets are now
+  pruned past 10,000 tracked clients.
+- The dashboard's ffuf `wordlist`/`threads` and nuclei `tags` options were accepted but
+  ignored. Tool runs launched from the dashboard are also bound to the target host.
+- The API background scan logged the module count as `vulns_found`.
+- Package metadata said MIT; it now names the dual-tier license.
+- Three test files replaced `aiohttp` in `sys.modules` with a mock at import time, which
+  leaked into every later test. The stubs are gone.
+
 ### Added
 
 - **Bug bounty program scope** (`core/programs.py`, `sentinel-program`). Programs live in

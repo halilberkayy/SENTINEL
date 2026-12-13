@@ -68,8 +68,14 @@ sentinel-program scan optus -p injection --out-file reports/optus.json
 
 1. refuses an out-of-scope target up front (exit 2),
 2. adds every in-scope domain as an allowed follow host,
-3. drops any finding whose evidence URL is outside the program before writing the report,
+3. checks every request against the program before it is sent, redirect hops included, so
+   an excluded host gets no traffic even when a wildcard covers it,
+4. drops any finding whose evidence URL is outside the program before writing the report,
    and says how many were dropped.
+
+A redirect that crosses to another in-scope host loses the session cookie, the
+`Authorization` header and the program's required headers on the way, so the identity
+you scan with stays on the host it was issued for.
 
 ## What each bounty class maps to
 
