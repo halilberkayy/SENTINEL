@@ -3,7 +3,7 @@ SENTINEL — Red Team Platform
 Professional security scanning and red team operations for authorized testing.
 
 Developed by: Halil Berkay Şahin
-License: MIT
+License: SENTINEL Dual-Tier (source-available Core, licensed active tier). See LICENSE.
 """
 
 import datetime as _datetime
@@ -15,7 +15,7 @@ from ._version import __version__  # noqa: E402
 
 __author__ = "Halil Berkay Şahin"
 __email__ = "halilberkaysahin@gmail.com"
-__license__ = "MIT"
+__license__ = "LicenseRef-SENTINEL-Dual-Tier"
 
 from .core.config import Config
 from .core.scanner_engine import ScannerEngine

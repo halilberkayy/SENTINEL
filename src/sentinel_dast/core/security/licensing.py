@@ -180,6 +180,25 @@ class LicenseInfo:
             return False
         return any(_domain_matches(host, pattern) for pattern in self.allowed_domains)
 
+    def covers_domain_tree(self, domain: str) -> bool:
+        """True when the license allows ``domain`` and every host under it.
+
+        Scope domains admit subdomains, so only a wildcard pattern (or an
+        unrestricted license) can cover one.
+        """
+        if not self.allowed_domains:
+            return True
+        base = domain.strip().lower().lstrip("*").lstrip(".").rstrip(".")
+        if not base:
+            return False
+        for pattern in self.allowed_domains:
+            pattern = pattern.strip().lower().rstrip(".")
+            if pattern.startswith("*."):
+                root = pattern[2:]
+                if base == root or base.endswith("." + root):
+                    return True
+        return False
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "license_id": self.license_id,

@@ -136,7 +136,7 @@ def test_dashboard_http_and_ws_fail_closed_when_remote_misconfigured(monkeypatch
     _clear_dashboard_env(monkeypatch)
     monkeypatch.setenv("SENTINEL_WEB_ALLOW_REMOTE", "true")
 
-    client = TestClient(dashboard_app)
+    client = TestClient(dashboard_app, base_url="http://127.0.0.1")
     health = client.get("/health")
     assert health.status_code == 200
     assert health.json()["auth_required"] is True
@@ -156,7 +156,7 @@ def test_dashboard_http_and_ws_enforce_bearer_token(monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv("SENTINEL_WEB_ALLOW_REMOTE", "true")
     monkeypatch.setenv("SENTINEL_WEB_AUTH_TOKEN", token)
 
-    client = TestClient(dashboard_app)
+    client = TestClient(dashboard_app, base_url="http://127.0.0.1")
 
     # Missing or invalid credentials -> 401
     assert client.get("/api/scans/history").status_code == 401
@@ -197,7 +197,7 @@ def test_dashboard_reuses_authentication_manager_jwt(monkeypatch: pytest.MonkeyP
     )
     jwt_token = auth_mgr.create_access_token(user).access_token
 
-    client = TestClient(dashboard_app)
+    client = TestClient(dashboard_app, base_url="http://127.0.0.1")
     assert client.get("/api/scans/history").status_code == 401
     assert client.get("/api/scans/history", headers={"Authorization": "Bearer not-a-valid-jwt"}).status_code == 401
     ok_resp = client.get("/api/scans/history", headers={"Authorization": f"Bearer {jwt_token}"})
@@ -293,7 +293,7 @@ def test_ai_api_requires_opt_in_while_local_export_remains_available(monkeypatch
     scan = _synthetic_sensitive_scan()
     scan_manager.last_scan_results[scan["scan_id"]] = scan
     try:
-        client = TestClient(dashboard_app)
+        client = TestClient(dashboard_app, base_url="http://127.0.0.1")
 
         # AI status reports opt-in disabled
         status_resp = client.get("/api/ai/status")

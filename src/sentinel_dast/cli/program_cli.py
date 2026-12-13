@@ -241,6 +241,9 @@ def program_scan(program_id, target, profile, crawl, output, out_file):
 
     engine = ScannerEngine(Config(), auth_headers=program.required_headers or None)
     engine.scope_domains = program.scope_domains_for_scanner()
+    # Exclusions must stop traffic, not only findings: every request and
+    # redirect hop is re-checked against the program before it is sent.
+    engine.scope_filter = lambda host: program.allows(host)[0]
 
     try:
         results = asyncio.run(engine.scan_target(target, modules, crawl=crawl))

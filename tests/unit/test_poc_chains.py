@@ -1,11 +1,6 @@
-import sys
-from unittest.mock import MagicMock
-
 # Mock dependencies
-sys.modules["aiohttp"] = MagicMock()
-sys.modules["aiohttp.ClientSession"] = MagicMock()
-
 import os
+import sys
 import unittest
 
 # Add project root to path

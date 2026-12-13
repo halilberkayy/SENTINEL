@@ -168,5 +168,5 @@ class StatsResponse(BaseModel):
     total_scans: int
     active_scans: int
     total_vulnerabilities: int
-    users_count: int
+    users_count: int | None = None  # admins only
     plugins_loaded: int

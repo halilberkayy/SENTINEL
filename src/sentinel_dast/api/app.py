@@ -235,16 +235,28 @@ async def root():
 
 
 def start_server():
-    """Start the API server (for poetry script)."""
+    """Start the API server (for the ``scanner-api`` poetry script).
+
+    Binds to loopback unless SENTINEL_API_HOST says otherwise; the container
+    image runs uvicorn directly with ``--host 0.0.0.0``. Auto-reload is a
+    development convenience and only turns on with ENVIRONMENT=development or
+    SENTINEL_API_RELOAD=1.
+    """
     import os
 
     import uvicorn
 
+    host = os.getenv("SENTINEL_API_HOST", "127.0.0.1").strip() or "127.0.0.1"
+    port = int(os.getenv("SENTINEL_API_PORT", "8000"))
+    reload = os.getenv("ENVIRONMENT", "").strip().lower() == "development" or os.getenv(
+        "SENTINEL_API_RELOAD", ""
+    ).strip().lower() in {"1", "true", "yes", "on"}
+
     uvicorn.run(
         "sentinel_dast.api.app:app",
-        host="0.0.0.0",  # noqa: S104 - binding all interfaces is intended for containerized deployment
-        port=8000,
-        reload=os.getenv("ENVIRONMENT") != "production",
+        host=host,
+        port=port,
+        reload=reload,
         log_level="info",
     )
 

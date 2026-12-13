@@ -1,20 +1,9 @@
-import sys
-from unittest.mock import MagicMock
-
-# Mock missing dependencies to allow testing logic in isolation
-sys.modules["aiohttp"] = MagicMock()
-sys.modules["aiohttp.ClientSession"] = MagicMock()
-
 # Add project root to path
 import os
+import sys
 
 # Now we can import our modules
 import unittest
-
-# We need to make sure we can import from src without triggering the whole app initialization if possible
-# But src/sentinel_dast/__init__.py imports ScannerEngine which imports HTTPClient -> aiohttp.
-# By mocking aiohttp above, the import should proceed.
-
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../")))
 

@@ -56,8 +56,8 @@ document.addEventListener('DOMContentLoaded', () => {
         toast.innerHTML = `
             <div class="toast-icon"><i class="fa-solid ${icons[type] || icons.info}"></i></div>
             <div class="toast-content">
-                <div class="toast-title">${title}</div>
-                <div class="toast-msg">${message}</div>
+                <div class="toast-title">${escapeHtml(title)}</div>
+                <div class="toast-msg">${escapeHtml(message)}</div>
             </div>
             <div class="toast-close">&times;</div>
         `;
@@ -272,7 +272,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const line = document.createElement('div');
         line.className = `log-line ${status}`;
         const time = new Date().toLocaleTimeString('en-GB', { hour12: false });
-        line.innerHTML = `<span class="timestamp">[${time}]</span><span class="caller">${source}</span> ${message}`;
+        line.innerHTML = `<span class="timestamp">[${time}]</span><span class="caller">${escapeHtml(source)}</span> ${escapeHtml(message)}`;
         logViewer.appendChild(line);
         logViewer.scrollTop = logViewer.scrollHeight;
     }
@@ -465,21 +465,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 card.innerHTML = `
                     <div class="finding-header">
-                        <div class="finding-title">${isChain ? '🔗 ' : ''}${v.title || 'Vulnerability'}</div>
+                        <div class="finding-title">${isChain ? '🔗 ' : ''}${escapeHtml(v.title || 'Vulnerability')}</div>
                         <div class="finding-meta">
-                            ${cvss > 0 ? `<span class="cvss-badge ${cvssClass}">CVSS ${cvss.toFixed(1)}</span>` : ''}
+                            ${cvss > 0 ? `<span class="cvss-badge ${cvssClass}">CVSS ${Number(cvss).toFixed(1)}</span>` : ''}
                             ${confidenceBadge(v.confidence)}
                             <span class="badge badge-${s}">${s}</span>
                         </div>
                     </div>
-                    <div class="finding-desc">${v.description || ''}</div>
-                    ${v.cwe_id ? `<div class="finding-cwe"><i class="fa-solid fa-tag"></i> ${v.cwe_id}</div>` : ''}
+                    <div class="finding-desc">${escapeHtml(v.description || '')}</div>
+                    ${v.cwe_id ? `<div class="finding-cwe"><i class="fa-solid fa-tag"></i> ${escapeHtml(v.cwe_id)}</div>` : ''}
                     ${isChain && v.evidence && Array.isArray(v.evidence) ? `
                         <div style="margin-bottom:10px; font-size:12px;">
-                            ${v.evidence.map((step, i) => `<div style="margin:4px 0; padding-left:12px; border-left:2px solid var(--red)"><strong>Step ${i + 1}:</strong> ${step.step || ''}</div>`).join('')}
+                            ${v.evidence.map((step, i) => `<div style="margin:4px 0; padding-left:12px; border-left:2px solid var(--red)"><strong>Step ${i + 1}:</strong> ${escapeHtml(step.step || '')}</div>`).join('')}
                         </div>
                     ` : ''}
-                    ${v.remediation ? `<div class="finding-fix"><strong>Fix</strong>${v.remediation}</div>` : ''}
+                    ${v.remediation ? `<div class="finding-fix"><strong>Fix</strong>${escapeHtml(v.remediation)}</div>` : ''}
                     <button class="btn-ghost poc-btn" data-index="${idx}" style="margin-top:8px">
                         <i class="fa-solid fa-code"></i> PoC
                     </button>
@@ -570,17 +570,18 @@ document.addEventListener('DOMContentLoaded', () => {
     function handleAIReport(data) {
         if (aiLoading) aiLoading.style.display = 'none';
         if (data.status === 'error') {
-            if (aiReportContent) aiReportContent.innerHTML = `<div class="ai-section"><div class="ai-alert ai-alert-critical"><i class="fa-solid fa-circle-xmark ai-alert-icon"></i><div><div class="ai-alert-title">Failed</div><div class="ai-alert-text">${data.message}</div></div></div></div>`;
+            if (aiReportContent) aiReportContent.innerHTML = `<div class="ai-section"><div class="ai-alert ai-alert-critical"><i class="fa-solid fa-circle-xmark ai-alert-icon"></i><div><div class="ai-alert-title">Failed</div><div class="ai-alert-text">${escapeHtml(data.message)}</div></div></div></div>`;
             return;
         }
         if (aiReportContent && data.data) {
             const types = { executive_summary: { icon: 'fa-chart-pie', title: 'Executive Summary' }, technical_report: { icon: 'fa-code', title: 'Technical Analysis' }, risk_narrative: { icon: 'fa-shield-halved', title: 'Risk Assessment' }, remediation_plan: { icon: 'fa-screwdriver-wrench', title: 'Remediation Plan' }, attack_scenarios: { icon: 'fa-crosshairs', title: 'Attack Scenarios' } };
-            let html = `<div class="ai-report-header"><div class="ai-report-meta"><div class="ai-report-badge"><i class="fa-solid fa-brain"></i> AI</div><div class="ai-report-badge"><i class="fa-solid fa-clock"></i> ${new Date().toLocaleTimeString()}</div></div><div class="ai-report-actions"><button class="ai-action-btn" onclick="window.print()"><i class="fa-solid fa-print"></i> Print</button><button class="ai-action-btn" id="copy-report-btn"><i class="fa-solid fa-copy"></i> Copy</button></div></div>`;
+            let html = `<div class="ai-report-header"><div class="ai-report-meta"><div class="ai-report-badge"><i class="fa-solid fa-brain"></i> AI</div><div class="ai-report-badge"><i class="fa-solid fa-clock"></i> ${new Date().toLocaleTimeString()}</div></div><div class="ai-report-actions"><button class="ai-action-btn" id="print-report-btn" type="button"><i class="fa-solid fa-print"></i> Print</button><button class="ai-action-btn" id="copy-report-btn"><i class="fa-solid fa-copy"></i> Copy</button></div></div>`;
             Object.entries(types).forEach(([key, cfg]) => {
                 if (data.data[key]) html += `<div class="ai-section"><div class="ai-section-header"><div class="ai-section-icon"><i class="fa-solid ${cfg.icon}"></i></div><span class="ai-section-title">${cfg.title}</span></div><div class="ai-section-body">${formatAIText(data.data[key])}</div></div>`;
             });
             html += `<div class="ai-report-footer"><span>Generated by SENTINEL AI</span><span>${new Date().toLocaleString()}</span></div>`;
             aiReportContent.innerHTML = html;
+            document.getElementById('print-report-btn')?.addEventListener('click', () => window.print());
             document.getElementById('copy-report-btn')?.addEventListener('click', async () => {
                 try { await navigator.clipboard.writeText(aiReportContent.innerText); showToast('Report copied.', 'Success', 'success', 2000); } catch (_) {}
             });
@@ -589,7 +590,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function formatAIText(text) {
         if (!text) return '';
-        let html = text
+        // Escape first: the model may quote target content (titles, banners, payloads).
+        let html = escapeHtml(text)
             .replace(/^### (.+)$/gm, '<h4 class="ai-subsection-title">$1</h4>')
             .replace(/^## (.+)$/gm, '<h3 class="ai-subsection-title">$1</h3>')
             .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
@@ -619,7 +621,7 @@ document.addEventListener('DOMContentLoaded', () => {
             });
         } catch (err) {
             if (aiLoading) aiLoading.style.display = 'none';
-            if (aiReportContent) { aiReportContent.innerHTML = `<div style="text-align:center;padding:2rem;color:var(--red)"><p>${err.message}</p><p style="font-size:11px;color:var(--text-3);margin-top:8px">Set GOOGLE_AI_API_KEY in .env to enable AI reports.</p></div>`; aiReportContainer.style.display = 'block'; }
+            if (aiReportContent) { aiReportContent.innerHTML = `<div style="text-align:center;padding:2rem;color:var(--red)"><p>${escapeHtml(err.message)}</p><p style="font-size:11px;color:var(--text-3);margin-top:8px">Set GOOGLE_AI_API_KEY in .env to enable AI reports.</p></div>`; aiReportContainer.style.display = 'block'; }
         }
     }
 
@@ -684,10 +686,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const tr = document.createElement('tr');
             const count = scan.vulnerability_count || scan.vulns || 0;
             tr.innerHTML = `
-                <td style="font-family:var(--mono);font-size:12px">${scan.url || scan.target || '—'}</td>
-                <td>${scan.timestamp || scan.completed_at || '—'}</td>
-                <td><span class="badge badge-${count > 0 ? 'critical' : 'low'}">${count}</span></td>
-                <td><button class="btn-ghost re-run-btn" data-url="${scan.url || scan.target || ''}">Re-scan</button></td>
+                <td style="font-family:var(--mono);font-size:12px">${escapeHtml(scan.url || scan.target || '—')}</td>
+                <td>${escapeHtml(scan.timestamp || scan.completed_at || '—')}</td>
+                <td><span class="badge badge-${count > 0 ? 'critical' : 'low'}">${escapeHtml(count)}</span></td>
+                <td><button class="btn-ghost re-run-btn" data-url="${escapeHtml(scan.url || scan.target || '')}">Re-scan</button></td>
             `;
             tr.querySelector('.re-run-btn').onclick = () => {
                 targetUrlInput.value = tr.querySelector('.re-run-btn').dataset.url;
@@ -965,7 +967,7 @@ document.addEventListener('DOMContentLoaded', () => {
             });
             const data = await res.json();
             contentDiv.innerHTML = renderIOCResult(data);
-        } catch (err) { contentDiv.innerHTML = `<div style="color:var(--red)">Check failed: ${err.message}</div>`; }
+        } catch (err) { contentDiv.innerHTML = `<div style="color:var(--red)">Check failed: ${escapeHtml(err.message)}</div>`; }
     });
 
     document.getElementById('ioc-bulk-btn')?.addEventListener('click', async () => {
@@ -987,18 +989,18 @@ document.addEventListener('DOMContentLoaded', () => {
     function renderIOCResult(data) {
         const verdictColors = { malicious: 'var(--red)', suspicious: 'var(--orange)', low_risk: 'var(--yellow)', clean: 'var(--green)', unknown: 'var(--text-3)' };
         const color = verdictColors[data.verdict] || 'var(--text-3)';
-        const tags = (data.tags || []).map(t => `<span class="badge badge-info">${t}</span>`).join(' ');
+        const tags = (data.tags || []).map(t => `<span class="badge badge-info">${escapeHtml(t)}</span>`).join(' ');
         const sources = (data.sources || []).map(s => {
-            const details = Object.entries(s).filter(([k]) => k !== 'source').map(([k, v]) => `<span style="color:var(--text-3)">${k}:</span> ${v}`).join(' · ');
-            return `<div style="font-size:11px;padding:4px 0"><strong>${s.source || '?'}</strong> — ${details}</div>`;
+            const details = Object.entries(s).filter(([k]) => k !== 'source').map(([k, v]) => `<span style="color:var(--text-3)">${escapeHtml(k)}:</span> ${escapeHtml(typeof v === 'object' && v !== null ? JSON.stringify(v) : v)}`).join(' · ');
+            return `<div style="font-size:11px;padding:4px 0"><strong>${escapeHtml(s.source || '?')}</strong> — ${details}</div>`;
         }).join('');
         return `
             <div class="finding-card ${data.verdict === 'malicious' ? 'critical' : data.verdict === 'suspicious' ? 'high' : ''}" style="margin-bottom:8px">
                 <div class="finding-header">
-                    <div class="finding-title" style="font-family:var(--mono);font-size:13px">${data.indicator}</div>
+                    <div class="finding-title" style="font-family:var(--mono);font-size:13px">${escapeHtml(data.indicator)}</div>
                     <div class="finding-meta">
-                        <span class="badge" style="background:${color}20;color:${color}">${data.verdict}</span>
-                        <span style="font-size:11px;color:var(--text-3)">${data.confidence}% confidence</span>
+                        <span class="badge" style="background:${color}20;color:${color}">${escapeHtml(data.verdict)}</span>
+                        <span style="font-size:11px;color:var(--text-3)">${escapeHtml(data.confidence)}% confidence</span>
                     </div>
                 </div>
                 ${tags ? `<div style="margin:6px 0;display:flex;gap:4px;flex-wrap:wrap">${tags}</div>` : ''}
@@ -1025,15 +1027,15 @@ document.addEventListener('DOMContentLoaded', () => {
             const data = await res.json();
             const gradeColor = data.score >= 75 ? 'var(--green)' : data.score >= 50 ? 'var(--yellow)' : 'var(--red)';
             scoreDiv.innerHTML = `
-                <div class="stat-card"><div class="stat-label">Score</div><div class="stat-value" style="color:${gradeColor}">${data.score}/100</div></div>
-                <div class="stat-card"><div class="stat-label">Grade</div><div class="stat-value" style="color:${gradeColor}">${data.grade}</div></div>
+                <div class="stat-card"><div class="stat-label">Score</div><div class="stat-value" style="color:${gradeColor}">${escapeHtml(data.score)}/100</div></div>
+                <div class="stat-card"><div class="stat-label">Grade</div><div class="stat-value" style="color:${gradeColor}">${escapeHtml(data.grade)}</div></div>
                 <div class="stat-card"><div class="stat-label">Checks</div><div class="stat-value">${data.checks.length}</div><div class="stat-sub" style="font-size:11px">Pass: ${data.summary.pass} · Warn: ${data.summary.warn} · Fail: ${data.summary.fail}</div></div>
             `;
             const categories = {};
             data.checks.forEach(c => { (categories[c.category] = categories[c.category] || []).push(c); });
             let html = '';
             for (const [cat, checks] of Object.entries(categories)) {
-                html += `<div style="margin-bottom:16px"><h3 style="font-size:13px;text-transform:capitalize;margin-bottom:8px;color:var(--text-2)">${cat}</h3>`;
+                html += `<div style="margin-bottom:16px"><h3 style="font-size:13px;text-transform:capitalize;margin-bottom:8px;color:var(--text-2)">${escapeHtml(cat)}</h3>`;
                 checks.forEach(c => {
                     const icon = c.status === 'pass' ? '✓' : c.status === 'warn' ? '⚠' : c.status === 'fail' ? '✗' : '?';
                     const color = c.status === 'pass' ? 'var(--green)' : c.status === 'warn' ? 'var(--yellow)' : c.status === 'fail' ? 'var(--red)' : 'var(--text-3)';
@@ -1041,18 +1043,18 @@ document.addEventListener('DOMContentLoaded', () => {
                         <div style="display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--border);font-size:12px">
                             <span style="color:${color};font-weight:700;width:20px;flex-shrink:0">${icon}</span>
                             <div style="flex:1">
-                                <div style="font-weight:500">${c.name}</div>
-                                ${c.current_value ? `<div style="color:var(--text-3);font-family:var(--mono);font-size:11px;margin-top:2px">${c.current_value}</div>` : ''}
-                                ${c.remediation ? `<div style="color:var(--text-2);margin-top:4px">${c.remediation}</div>` : ''}
+                                <div style="font-weight:500">${escapeHtml(c.name)}</div>
+                                ${c.current_value ? `<div style="color:var(--text-3);font-family:var(--mono);font-size:11px;margin-top:2px">${escapeHtml(c.current_value)}</div>` : ''}
+                                ${c.remediation ? `<div style="color:var(--text-2);margin-top:4px">${escapeHtml(c.remediation)}</div>` : ''}
                             </div>
-                            <span class="badge badge-${c.severity}" style="height:fit-content">${c.severity}</span>
+                            <span class="badge badge-${escapeHtml(c.severity)}" style="height:fit-content">${escapeHtml(c.severity)}</span>
                         </div>
                     `;
                 });
                 html += '</div>';
             }
             checksDiv.innerHTML = html;
-        } catch (err) { scoreDiv.innerHTML = `<div style="color:var(--red)">Analysis failed: ${err.message}</div>`; checksDiv.innerHTML = ''; }
+        } catch (err) { scoreDiv.innerHTML = `<div style="color:var(--red)">Analysis failed: ${escapeHtml(err.message)}</div>`; checksDiv.innerHTML = ''; }
     });
 
     // ── Blue Team: Incident Tracker ─────────────────
@@ -1096,9 +1098,9 @@ document.addEventListener('DOMContentLoaded', () => {
             if (statsDiv) {
                 statsDiv.innerHTML = `
                     <div style="display:flex;gap:16px;font-size:12px">
-                        <span><strong>${stats.total}</strong> total</span>
-                        <span style="color:var(--red)"><strong>${stats.open_count}</strong> open</span>
-                        ${Object.entries(stats.by_severity || {}).map(([k, v]) => `<span>${k}: <strong>${v}</strong></span>`).join('')}
+                        <span><strong>${escapeHtml(stats.total)}</strong> total</span>
+                        <span style="color:var(--red)"><strong>${escapeHtml(stats.open_count)}</strong> open</span>
+                        ${Object.entries(stats.by_severity || {}).map(([k, v]) => `<span>${escapeHtml(k)}: <strong>${escapeHtml(v)}</strong></span>`).join('')}
                     </div>
                 `;
             }
@@ -1112,32 +1114,41 @@ document.addEventListener('DOMContentLoaded', () => {
                 const sevColor = { critical: 'var(--red)', high: 'var(--orange)', medium: 'var(--yellow)', low: 'var(--green)' }[inc.severity] || 'var(--text-3)';
                 const statusMap = { open: 'Open', investigating: 'Investigating', contained: 'Contained', resolved: 'Resolved', closed: 'Closed' };
                 return `
-                    <div class="finding-card ${inc.severity}" style="margin-bottom:8px">
+                    <div class="finding-card ${escapeHtml(inc.severity)}" style="margin-bottom:8px">
                         <div class="finding-header">
-                            <div class="finding-title">${inc.title}</div>
+                            <div class="finding-title">${escapeHtml(inc.title)}</div>
                             <div class="finding-meta">
-                                <span class="badge badge-${inc.severity}">${inc.severity}</span>
-                                <span class="badge" style="background:var(--bg-3)">${statusMap[inc.status] || inc.status}</span>
+                                <span class="badge badge-${escapeHtml(inc.severity)}">${escapeHtml(inc.severity)}</span>
+                                <span class="badge" style="background:var(--bg-3)">${escapeHtml(statusMap[inc.status] || inc.status)}</span>
                             </div>
                         </div>
-                        ${inc.description ? `<div class="finding-desc">${inc.description}</div>` : ''}
+                        ${inc.description ? `<div class="finding-desc">${escapeHtml(inc.description)}</div>` : ''}
                         <div style="display:flex;gap:6px;margin-top:8px">
-                            ${inc.status === 'open' ? `<button class="btn-ghost" onclick="updateIncidentStatus('${inc.id}','investigating')">Investigate</button>` : ''}
-                            ${inc.status === 'investigating' ? `<button class="btn-ghost" onclick="updateIncidentStatus('${inc.id}','contained')">Contain</button><button class="btn-ghost" onclick="updateIncidentStatus('${inc.id}','resolved')">Resolve</button>` : ''}
-                            ${inc.status === 'contained' ? `<button class="btn-ghost" onclick="updateIncidentStatus('${inc.id}','resolved')">Resolve</button>` : ''}
-                            ${inc.status === 'resolved' ? `<button class="btn-ghost" onclick="updateIncidentStatus('${inc.id}','closed')">Close</button>` : ''}
+                            ${inc.status === 'open' ? incidentButton(inc.id, 'investigating', 'Investigate') : ''}
+                            ${inc.status === 'investigating' ? incidentButton(inc.id, 'contained', 'Contain') + incidentButton(inc.id, 'resolved', 'Resolve') : ''}
+                            ${inc.status === 'contained' ? incidentButton(inc.id, 'resolved', 'Resolve') : ''}
+                            ${inc.status === 'resolved' ? incidentButton(inc.id, 'closed', 'Close') : ''}
                         </div>
-                        ${inc.timeline?.length > 1 ? `<details style="margin-top:8px"><summary style="font-size:11px;color:var(--text-3);cursor:pointer">Timeline (${inc.timeline.length} events)</summary><div style="margin-top:6px;font-size:11px">${inc.timeline.map(e => `<div style="padding:4px 0;border-left:2px solid var(--border);padding-left:8px;margin:4px 0"><span style="color:var(--text-3)">${new Date(e.timestamp).toLocaleString()}</span> · <strong>${e.action}</strong> ${e.detail}</div>`).join('')}</div></details>` : ''}
+                        ${inc.timeline?.length > 1 ? `<details style="margin-top:8px"><summary style="font-size:11px;color:var(--text-3);cursor:pointer">Timeline (${inc.timeline.length} events)</summary><div style="margin-top:6px;font-size:11px">${inc.timeline.map(e => `<div style="padding:4px 0;border-left:2px solid var(--border);padding-left:8px;margin:4px 0"><span style="color:var(--text-3)">${escapeHtml(new Date(e.timestamp).toLocaleString())}</span> · <strong>${escapeHtml(e.action)}</strong> ${escapeHtml(e.detail)}</div>`).join('')}</div></details>` : ''}
                     </div>
                 `;
             }).join('');
         } catch (_) { listDiv.innerHTML = '<div class="empty-state" style="color:var(--red)">Failed to load incidents</div>'; }
     }
 
-    // Global function for inline onclick handlers
+    function incidentButton(id, status, label) {
+        return `<button class="btn-ghost" type="button" data-incident-id="${escapeHtml(id)}" data-incident-status="${escapeHtml(status)}">${escapeHtml(label)}</button>`;
+    }
+
+    // Event delegation instead of inline onclick: the CSP forbids inline handlers.
+    document.getElementById('incident-list')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-incident-id]');
+        if (btn) window.updateIncidentStatus(btn.dataset.incidentId, btn.dataset.incidentStatus);
+    });
+
     window.updateIncidentStatus = async (id, newStatus) => {
         try {
-            await fetch(`/api/v1/blueteam/incidents/${id}/status`, {
+            await fetch(`/api/v1/blueteam/incidents/${encodeURIComponent(id)}/status`, {
                 method: 'PATCH', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ status: newStatus })
             });
@@ -1453,8 +1464,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     <div class="finding-header">
                         <div class="finding-title mono-text">${escapeHtml(ev.id)} · ${escapeHtml(ev.source)}</div>
                         <div class="row-inline">
-                            <span class="status-pill">Redacted: ${ev.redacted_count}</span>
-                            <button class="pill-btn" onclick="verifyEvidenceItem('${escapeHtml(ev.id)}')">Verify SHA-256</button>
+                            <span class="status-pill">Redacted: ${escapeHtml(ev.redacted_count)}</span>
+                            <button class="pill-btn" type="button" data-evidence-id="${escapeHtml(ev.id)}">Verify SHA-256</button>
                         </div>
                     </div>
                     <div class="finding-desc mono-text">SHA-256: ${escapeHtml(ev.sha256)}</div>
@@ -1462,6 +1473,11 @@ document.addEventListener('DOMContentLoaded', () => {
             `).join('');
         } catch (_) {}
     }
+
+    document.getElementById('vault-list')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-evidence-id]');
+        if (btn) window.verifyEvidenceItem(btn.dataset.evidenceId);
+    });
 
     window.verifyEvidenceItem = async (id) => {
         try {

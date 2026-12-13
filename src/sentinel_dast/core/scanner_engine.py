@@ -20,6 +20,7 @@ from .http_client import HTTPClient, detect_block_reason
 from .orchestration import extract_signals, plan_followups
 from .security.licensing import (
     DEFENSIVE_MODULES,
+    LicenseInfo,
     LicenseManager,
     get_license_manager,
     get_module_tier,
@@ -156,6 +157,9 @@ class ScannerEngine:
             self.http_client.set_auth_headers(auth_headers, auth_cookies)
         self.license_manager = license_manager or get_license_manager()
         self.scope_domains: list[str] = []
+        # Optional host predicate applied on top of scope_domains (bug bounty
+        # program exclusions). Every request and redirect hop must pass it.
+        self.scope_filter: Callable[[str], bool] | None = None
         self.semaphore = asyncio.Semaphore(config.scanner.concurrent_requests)
         self.results: list[ScanResult] = []
         self.start_time: datetime | None = None
@@ -281,6 +285,24 @@ class ScannerEngine:
         """Get total number of registered modules."""
         return len(MODULE_REGISTRY)
 
+    def _require_license(self, module_ids: list[str], url: str) -> None:
+        """License check for ``module_ids`` against the target and every extra scope domain.
+
+        A domain-restricted license covers specific hosts. ``--scope`` widens
+        where requests may go, so each extra domain must be covered as well,
+        including its subdomains, which scope_domains always admits.
+        """
+        info = self.license_manager.require_offensive_license(module_ids, target_url=url)
+        if not isinstance(info, LicenseInfo) or not info.allowed_domains:
+            return
+        uncovered = [d for d in self.scope_domains if not info.covers_domain_tree(d)]
+        if uncovered:
+            raise LicenseError(
+                f"License '{info.license_id}' does not cover scope domain(s) {', '.join(uncovered)} "
+                f"(allowed: {', '.join(info.allowed_domains)}).",
+                context={"uncovered_scope": uncovered},
+            )
+
     async def scan_target(
         self,
         url: str,
@@ -303,6 +325,8 @@ class ScannerEngine:
             raise ScannerException(f"Permission denied: Target '{url}' is blacklisted or not in whitelist.")
 
         self.http_client.bind_scope(url, self.scope_domains)
+        if self.scope_filter is not None:
+            self.http_client.restrict_scope(self.scope_filter)
         # Modules read this flag when they map the injection surface.
         self.crawl = crawl
         self.http_client._crawl = getattr(self.http_client, "_crawl", False) or crawl
@@ -322,7 +346,7 @@ class ScannerEngine:
                 raise ScannerException(f"Unknown module requested: {mid}")
 
         # Enforce offensive licensing before loading or executing any active attack module.
-        self.license_manager.require_offensive_license(active_module_ids, target_url=url)
+        self._require_license(active_module_ids, url)
 
         # Lazy-load only the selected modules
         load_start = time.monotonic()
@@ -415,7 +439,7 @@ class ScannerEngine:
                     for mid in followups:
                         if is_offensive_module(mid):
                             try:
-                                self.license_manager.require_offensive_license([mid], target_url=url)
+                                self._require_license([mid], url)
                                 allowed_followups.append(mid)
                             except LicenseError:
                                 logger.info("Skipping offensive auto-followup '%s' (no valid offensive license)", mid)

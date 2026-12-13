@@ -73,6 +73,16 @@ class TokenBucket:
         self.tokens = min(self.capacity, self.tokens + tokens_to_add)
         self.last_refill = now
 
+    def is_idle_full(self, now: float | None = None) -> bool:
+        """True when enough time has passed for the bucket to be full again.
+
+        Such a bucket behaves exactly like a new one, so dropping it loses nothing.
+        """
+        now = time.time() if now is None else now
+        if self.refill_rate <= 0:
+            return False
+        return self.tokens + (now - self.last_refill) * self.refill_rate >= self.capacity
+
     @property
     def remaining(self) -> int:
         """Get remaining tokens (approximate, without lock)."""
@@ -187,6 +197,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     # Auth endpoints get stricter limits
     AUTH_RATE_LIMIT = 10  # requests per minute for auth endpoints
+    # Past this many tracked clients, buckets that have refilled are dropped so
+    # a stream of distinct source addresses cannot grow memory without bound.
+    MAX_TRACKED_CLIENTS = 10_000
 
     def __init__(self, app, requests_per_minute: int = 60):
         super().__init__(app)
@@ -211,10 +224,18 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 return forwarded.split(",")[0].strip()
         return request.client.host if request.client else "unknown"
 
+    def _prune(self, store: dict[str, TokenBucket]) -> None:
+        if len(store) < self.MAX_TRACKED_CLIENTS:
+            return
+        now = time.time()
+        for key in [k for k, bucket in store.items() if bucket.is_idle_full(now)]:
+            del store[key]
+
     def _get_bucket(self, client_id: str, is_auth: bool = False) -> TokenBucket:
         """Get or create token bucket for client."""
         if is_auth:
             if client_id not in self.auth_buckets:
+                self._prune(self.auth_buckets)
                 self.auth_buckets[client_id] = TokenBucket(
                     capacity=self.AUTH_RATE_LIMIT,
                     refill_rate=self.AUTH_RATE_LIMIT / 60.0,
@@ -222,6 +243,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return self.auth_buckets[client_id]
 
         if client_id not in self.buckets:
+            self._prune(self.buckets)
             self.buckets[client_id] = TokenBucket(
                 capacity=self.requests_per_minute,
                 refill_rate=self.requests_per_minute / 60.0,

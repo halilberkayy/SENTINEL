@@ -175,8 +175,9 @@ class Program:
             extra.append(domain)
         for wildcard in self.scope.wildcards:
             extra.append(wildcard)
-        # The HTTP client cannot express exclusions; they are re-checked per finding
-        # against ``Program.allows`` before it is reported.
+        # Exclusions and exact-host domains are enforced separately: the scan CLI
+        # installs ``Program.allows`` as the HTTP client's scope filter, and
+        # findings are re-checked against it before they are reported.
         return list(dict.fromkeys(extra))
 
     def is_excluded(self, target: str) -> bool:

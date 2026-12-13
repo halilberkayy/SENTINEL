@@ -3,13 +3,24 @@ Authentication middleware for API requests.
 """
 
 import structlog
-from fastapi import HTTPException, Request, status
+from fastapi import Request, status
+from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from sentinel_dast.core.security import AuthenticationManager
 from sentinel_dast.core.security.secrets import get_secrets_manager
 
 logger = structlog.get_logger()
+
+
+def _unauthorized(detail: str) -> JSONResponse:
+    # An HTTPException raised inside BaseHTTPMiddleware never reaches FastAPI's
+    # exception handlers and surfaces as a 500; answer the 401 directly.
+    return JSONResponse(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        content={"detail": detail},
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 
 class AuthMiddleware(BaseHTTPMiddleware):
@@ -63,11 +74,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # Extract token from Authorization header
         auth_header = request.headers.get("Authorization")
         if not auth_header or not auth_header.startswith("Bearer "):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Missing or invalid authorization header",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+            return _unauthorized("Missing or invalid authorization header")
 
         token = auth_header.split(" ", 1)[1]
 
@@ -76,11 +83,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         token_data = auth_manager.verify_token(token)
 
         if token_data is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or expired token",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+            return _unauthorized("Invalid or expired token")
 
         # Add user info to request state
         request.state.user_id = token_data.sub

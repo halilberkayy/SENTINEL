@@ -86,7 +86,7 @@ run: ## Run the CLI scanner
 
 run-api: ## Run the API server
 	@echo "$(BLUE)Starting API server...$(NC)"
-	poetry run scanner-api
+	ENVIRONMENT=$${ENVIRONMENT:-development} poetry run scanner-api
 
 run-gui: ## Run the GUI scanner
 	@echo "$(BLUE)Starting GUI scanner...$(NC)"

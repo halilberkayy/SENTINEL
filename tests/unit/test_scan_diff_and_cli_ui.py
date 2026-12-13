@@ -97,7 +97,7 @@ def test_web_scan_diff_and_export_endpoints():
         [{"module": "headers_scanner", "status": "Clean", "vulnerabilities": []}],
     )
 
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
 
     diff_resp = client.get("/api/scans/diff/test-diff-1/test-diff-2")
     assert diff_resp.status_code == 200
