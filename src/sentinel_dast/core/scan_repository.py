@@ -15,6 +15,8 @@ from sqlalchemy import desc, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from sentinel_dast.utils.private_files import write_private_text
+
 from .database.models import ScanJob, ScanStatus, Severity, Vulnerability
 
 logger = logging.getLogger(__name__)
@@ -219,10 +221,7 @@ class FileScanStore(InMemoryScanStore):
             logger.warning("Could not load scan history from %s: %s", self.path, exc)
 
     def _persist(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = self.path.with_suffix(".tmp")
-        tmp_path.write_text(json.dumps(self._scans, indent=2, default=str), encoding="utf-8")
-        tmp_path.replace(self.path)
+        write_private_text(self.path, json.dumps(self._scans, indent=2, default=str))
 
     def save_scan(self, scan_id: str, data: dict[str, Any]) -> None:
         super().save_scan(scan_id, data)

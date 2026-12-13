@@ -230,20 +230,23 @@ async def _run_tool_task(
             bind_url = target if "://" in target else f"https://{target}"
             http_client.bind_scope(bind_url)
             await http_client.start()
-            scanner: Any = scanner_class(config, http_client)
-            if tool == "nmap":
-                result = await scanner.scan(target, profile=profile)
-            elif tool == "nuclei":
-                result = await scanner.scan(
-                    target, severity=profile or "critical,high,medium,low", tags=options.get("tags") or None
-                )
-            elif tool == "ffuf":
-                result = await scanner.scan(
-                    target, wordlist=options.get("wordlist"), threads=int(options.get("threads") or 20)
-                )
-            else:
-                result = await scanner.scan(target)
-            await http_client.close()
+            try:
+                scanner: Any = scanner_class(config, http_client)
+                if tool == "nmap":
+                    result = await scanner.scan(target, profile=profile)
+                elif tool == "nuclei":
+                    result = await scanner.scan(
+                        target, severity=profile or "critical,high,medium,low", tags=options.get("tags") or None
+                    )
+                elif tool == "ffuf":
+                    result = await scanner.scan(
+                        target, wordlist=options.get("wordlist"), threads=int(options.get("threads") or 20)
+                    )
+                else:
+                    result = await scanner.scan(target)
+            finally:
+                # Close the session even when the tool raises, or every failed run leaks one.
+                await http_client.close()
 
             if scan_id in scan_manager.active_scans:
                 scan_manager.active_scans[scan_id]["status"] = "completed"

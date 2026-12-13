@@ -6,8 +6,10 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from ..security import (
     check_local_browser_request,
+    consume_ws_ticket,
     has_valid_dashboard_auth_config,
     is_dashboard_auth_required,
+    issue_ws_ticket,
     verify_dashboard_credential,
 )
 from ..state import scan_manager
@@ -18,6 +20,13 @@ router = APIRouter()
 
 
 # ── WebSocket ─────────────────────────────────────────────────────────
+@router.post("/api/ws/ticket")
+async def create_ws_ticket() -> dict[str, str | int]:
+    """One-time WebSocket ticket. In remote mode the auth middleware guards this like any /api route."""
+    ticket, ttl = issue_ws_ticket()
+    return {"ticket": ticket, "expires_in": ttl}
+
+
 @router.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     if not is_dashboard_auth_required():
@@ -36,11 +45,19 @@ async def websocket_endpoint(websocket: WebSocket):
         if not has_valid_dashboard_auth_config():
             await websocket.close(code=1011, reason="Dashboard auth misconfigured")
             return
-        ok, _ = verify_dashboard_credential(
-            auth_header=websocket.headers.get("authorization"),
-            query_token=websocket.query_params.get("token"),
-            header_token=websocket.headers.get("x-sentinel-token"),
-        )
+        ok = consume_ws_ticket(websocket.query_params.get("ticket"))
+        if not ok:
+            query_token = websocket.query_params.get("token")
+            ok, _ = verify_dashboard_credential(
+                auth_header=websocket.headers.get("authorization"),
+                query_token=query_token,
+                header_token=websocket.headers.get("x-sentinel-token"),
+            )
+            if ok and query_token and not websocket.headers.get("authorization"):
+                logger.warning(
+                    "WebSocket authenticated with ?token=; the token ends up in access logs. "
+                    "Fetch a one-time ticket from POST /api/ws/ticket and connect with ?ticket= instead."
+                )
         if not ok:
             await websocket.close(code=1008, reason="Unauthorized")
             return

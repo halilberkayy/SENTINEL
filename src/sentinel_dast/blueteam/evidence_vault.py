@@ -23,6 +23,8 @@ from typing import Any
 
 from cryptography.fernet import Fernet
 
+from sentinel_dast.utils.private_files import ensure_private_dir, write_private_bytes, write_private_text
+
 logger = logging.getLogger(__name__)
 
 _REDACTION_PATTERNS: list[tuple[re.Pattern[str], str]] = [
@@ -88,8 +90,8 @@ class EvidenceVault:
         self.originals_dir = self.vault_dir / "originals"
         self.redacted_dir = self.vault_dir / "redacted"
         self.manifest_path = self.vault_dir / "manifest.json"
-        self.originals_dir.mkdir(parents=True, exist_ok=True)
-        self.redacted_dir.mkdir(parents=True, exist_ok=True)
+        ensure_private_dir(self.originals_dir)
+        ensure_private_dir(self.redacted_dir)
 
         key = fernet_key or os.getenv("SENTINEL_VAULT_KEY", "").strip()
         self._fernet = Fernet(key.encode("utf-8")) if key else None
@@ -110,9 +112,7 @@ class EvidenceVault:
 
     def _save_manifest(self) -> None:
         payload = [r.to_dict() for r in self._records.values()]
-        tmp = self.manifest_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        tmp.replace(self.manifest_path)
+        write_private_text(self.manifest_path, json.dumps(payload, indent=2))
 
     def store(
         self,
@@ -129,12 +129,12 @@ class EvidenceVault:
         orig_path = self.originals_dir / f"{digest}.bin"
         if not orig_path.exists():
             stored = self._fernet.encrypt(raw_bytes) if self._fernet else raw_bytes
-            orig_path.write_bytes(stored)
+            write_private_bytes(orig_path, stored)
 
         redacted_text, redactions = redact_secrets(content)
         red_path = self.redacted_dir / f"{digest}.redacted.txt"
         if not red_path.exists():
-            red_path.write_text(redacted_text, encoding="utf-8")
+            write_private_text(red_path, redacted_text)
 
         rec = EvidenceRecord(
             id=f"ev-{uuid.uuid4().hex[:12]}",
