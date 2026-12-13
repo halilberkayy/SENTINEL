@@ -35,7 +35,7 @@ SENTINEL ships with 62 registered modules.
 
 ## Scope lock
 
-The HTTP client is bound to the target host before any module runs. A request to any other host is dropped before it is sent, and so is a redirect to one: redirects are followed one hop at a time and each hop is checked against the scope. When a redirect moves to a different host inside the scope, the session cookie, the `Authorization` header and every header passed with `--header`/`--bearer` are removed first, so credentials for one host never reach another. An off-scope redirect comes back to the module as the 3xx response itself.
+The HTTP client is bound to the target host before any module runs. A request to any other host is dropped before it is sent, and so is a redirect to one: redirects are followed one hop at a time and each hop is checked against the scope. The target's `www` twin is the one exception: when `example.com` redirects to `www.example.com` (or the other way round), that host joins the scope, because it is the same site behind a canonical redirect. Any other domain still needs `--scope`, and a bug bounty program filter can still refuse the twin. When a redirect moves to another host, downgrades `https` to `http`, or changes port, the session cookie, the `Authorization` header and every header passed with `--header`/`--bearer` are removed first. An off-scope redirect comes back to the module as the 3xx response itself.
 
 ## Evidence, not guesses
 

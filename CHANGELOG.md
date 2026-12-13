@@ -13,8 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   follow `Location` headers to any host, and aiohttp strips only `Authorization`, so the
   session cookie and `--header` values reached whatever host the target redirected to.
   Redirects are now followed one hop at a time, each hop is checked against the scope, and
-  cookies plus auth headers are dropped when the host changes. An off-scope redirect
-  returns the 3xx response.
+  cookies plus auth headers are dropped when the host changes, the scheme drops from
+  `https` to `http`, or the port changes. An off-scope redirect returns the 3xx response.
+  The target's `www`/apex twin is admitted when the target redirects to it, so canonical
+  `example.com` -> `www.example.com` redirects keep working; other domains need `--scope`.
 - **Bug bounty exclusions only filtered findings.** `sentinel-program scan` now installs the
   program as a host filter on the HTTP client, so excluded hosts get no traffic.
 - **Domain-restricted licenses did not cover `--scope`.** Offensive modules now refuse to run
