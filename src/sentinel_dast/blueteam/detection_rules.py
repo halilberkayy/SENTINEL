@@ -76,10 +76,9 @@ _CATEGORY_SIGMA_TEMPLATES: dict[str, dict[str, Any]] = {
         "mitre": ["attack.initial_access", "attack.t1190", "attack.execution", "attack.t1059"],
         "level": "high",
         "keywords": ["{{", "${", "<%=", "#{", "__globals__", "__class__", "__subclasses__", "__builtins__"],
-        # Bounded gaps: ``.*`` between the braces backtracks quadratically on long input.
-        "modsec_rx": (
-            r"(?i:(\{\{.{0,200}\}\}|\$\{.{0,200}\}|<%=|#\{.{0,200}\}" r"|__(class|globals|builtins|subclasses|mro)__))"
-        ),
+        # Opening delimiters only: a closing-brace match needs a gap that is either
+        # unbounded (backtracking) or bounded (bypassed by padding).
+        "modsec_rx": r"(?i:(\{\{|\$\{|<%=|#\{|__(class|globals|builtins|subclasses|mro)__))",
         "modsec_id": 950107,
     },
     "open_redirect": {
@@ -87,10 +86,12 @@ _CATEGORY_SIGMA_TEMPLATES: dict[str, dict[str, Any]] = {
         "mitre": ["attack.initial_access", "attack.t1566.002"],
         "level": "medium",
         "keywords": ["=http://", "=https://", "=//", "=/\\", "=\\\\"],
-        "modsec_rx": (
-            r"(?i:[?&][\w.-]{0,40}(url|next|redirect|return|dest|destination|continue|goto|target|forward)"
-            r"[\w.-]{0,40}=\s{0,5}(https?:|//|/\\|\\))"
-        ),
+        # Rendered as a chained rule: the value test runs on ARGS, the name test on
+        # MATCHED_VARS_NAMES. Both are linear and have no length cut-off.
+        # OAuth redirect_uri/callback values are absolute: exclude your own IdP
+        # callback hosts before switching this from log to deny.
+        "modsec_rx": r"^\s*(?:https?:|//|/\\|\\)",
+        "modsec_name_rx": r"(?i)(url|uri|next|redirect|return|dest|continue|goto|target|forward|callback)",
         "modsec_id": 950108,
     },
     "cors": {
@@ -217,6 +218,14 @@ def validate_sigma_rule(rule_yaml: str) -> list[str]:
 
 
 def _render_modsecurity_rule(rule_key: str, template: dict[str, Any]) -> str:
+    if template.get("modsec_name_rx"):
+        return (
+            f"# SENTINEL Blue Team WAF Rule ({rule_key.upper()})\n"
+            f'SecRule ARGS "@rx {template["modsec_rx"]}" \\\n'
+            f'    "id:{template["modsec_id"]},phase:2,deny,status:403,log,msg:\'{template["title"]}\','
+            f"severity:'{template['level'].upper()}',chain\"\n"
+            f'    SecRule MATCHED_VARS_NAMES "@rx {template["modsec_name_rx"]}"\n'
+        )
     return (
         f"# SENTINEL Blue Team WAF Rule ({rule_key.upper()})\n"
         f'SecRule ARGS|ARGS_NAMES|REQUEST_URI "@rx {template["modsec_rx"]}" \\\n'

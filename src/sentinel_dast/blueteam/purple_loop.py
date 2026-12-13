@@ -21,7 +21,7 @@ from typing import Any
 from urllib.parse import unquote_plus
 
 from .detection_rules import _CATEGORY_SIGMA_TEMPLATES, _classify_finding_key
-from .log_analyzer import _ATTACK_SIGNATURES, MAX_PATH_LENGTH, _parse_log_line
+from .log_analyzer import _ATTACK_SIGNATURES, _parse_log_line
 
 # Upper bound on log lines read; the work is findings x lines.
 MAX_LOG_LINES = 200_000
@@ -127,7 +127,17 @@ def _modsec_hit(path: str, category: str | None) -> bool:
     if category is None or category not in _CATEGORY_SIGMA_TEMPLATES:
         return False
     try:
-        return re.search(_CATEGORY_SIGMA_TEMPLATES[category]["modsec_rx"], path) is not None
+        template = _CATEGORY_SIGMA_TEMPLATES[category]
+        if template.get("modsec_name_rx"):
+            # Chained ARGS / MATCHED_VARS_NAMES rule: test each argument separately.
+            from urllib.parse import parse_qsl
+
+            query = path.split("?", 1)[1] if "?" in path else ""
+            return any(
+                re.search(template["modsec_rx"], value) and re.search(template["modsec_name_rx"], name)
+                for name, value in parse_qsl(query, keep_blank_values=True)
+            )
+        return re.search(template["modsec_rx"], path) is not None
     except re.error:
         return False
 
@@ -138,9 +148,9 @@ def evaluate_detection(findings: list[dict[str, Any]], access_log: str) -> Purpl
     for count, line in enumerate(access_log.splitlines()):
         if count >= MAX_LOG_LINES:
             break
-        entry = _parse_log_line(line[: MAX_PATH_LENGTH * 2])
+        entry = _parse_log_line(line)
         if entry is not None:
-            requests.append(_decoded(entry["path"][:MAX_PATH_LENGTH])[:MAX_PATH_LENGTH])
+            requests.append(_decoded(entry["path"]))
 
     report = PurpleReport()
     for finding in findings:

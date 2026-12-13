@@ -9,6 +9,7 @@ import pytest
 
 from sentinel_dast.blueteam.detection_rules import (
     _CATEGORY_SIGMA_TEMPLATES,
+    _render_modsecurity_rule,
     _render_sigma_yaml,
     generate_defensive_rules,
     validate_sigma_rule,
@@ -371,4 +372,35 @@ def test_hostile_lines_are_analysed_quickly():
     for template in _CATEGORY_SIGMA_TEMPLATES.values():
         for path in HOSTILE_PATHS:
             re.search(template["modsec_rx"], path)
+    assert time.perf_counter() - started < 3.0
+
+
+def test_padding_does_not_hide_a_payload():
+    padded = "/search?pad=" + "a" * 50000 + "&next=https://evil.example&q={{7*7}}"
+    text = str(analyze_access_logs(clf(padded)))
+    for expected in ("oversized_request", "open_redirect", "ssti"):
+        assert expected in text
+
+
+def test_long_parameter_name_still_triggers_redirect_rules():
+    from sentinel_dast.blueteam.purple_loop import _modsec_hit
+
+    path = "/go?" + "x" * 300 + "_callback_uri=https://evil.example"
+    assert "open_redirect" in str(analyze_access_logs(clf(path)))
+    assert _modsec_hit(path, "open_redirect")
+    assert not _modsec_hit("/go?next=/account", "open_redirect")
+
+
+def test_redirect_waf_rule_is_chained():
+    rule = _render_modsecurity_rule("open_redirect", _CATEGORY_SIGMA_TEMPLATES["open_redirect"])
+    assert 'SecRule ARGS "@rx' in rule and ",chain" in rule and "MATCHED_VARS_NAMES" in rule
+
+
+def test_two_megabyte_line_is_linear():
+    import time
+
+    line = clf("/?" + "url" * 700_000)
+    started = time.perf_counter()
+    analyze_access_logs(line)
+    evaluate_detection([_finding("open_redirect", "https://evil.example")], line)
     assert time.perf_counter() - started < 3.0
