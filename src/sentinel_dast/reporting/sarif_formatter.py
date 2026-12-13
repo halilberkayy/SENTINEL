@@ -12,7 +12,7 @@ Reference: https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html
 
 import hashlib
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlparse
 
@@ -73,16 +73,18 @@ class SARIFFormatter:
         results = scan_data.get("results", [])
         target_url = scan_data.get("url", "unknown")
 
-        # Collect all vulnerabilities
+        # Collect all vulnerabilities. Work on copies so the caller's scan data
+        # does not pick up the private "_module" key.
         all_vulns = []
         for result in results:
-            vulns = result.get("vulnerabilities", [])
-            for vuln in vulns:
-                vuln["_module"] = result.get("module", "Unknown")
-                all_vulns.append(vuln)
+            module = result.get("module") or result.get("module_name") or "Unknown"
+            for vuln in result.get("vulnerabilities") or []:
+                if isinstance(vuln, dict):
+                    all_vulns.append({**vuln, "_module": module})
 
         # Generate rules from vulnerabilities
         rules = self._generate_rules(all_vulns)
+        rule_index = {rule["id"]: index for index, rule in enumerate(rules)}
 
         return {
             "tool": {
@@ -96,11 +98,11 @@ class SARIFFormatter:
                 }
             },
             "invocations": [self._generate_invocation(scan_data)],
-            "results": self._generate_results(all_vulns, target_url),
+            "results": self._generate_results(all_vulns, target_url, rule_index),
             "artifacts": [self._generate_artifact(target_url)],
             "automationDetails": {
-                "id": f"web-vulnerability-scan/{datetime.now().strftime('%Y%m%d-%H%M%S')}",
-                "guid": self._generate_guid(f"{target_url}-{datetime.now().isoformat()}"),
+                "id": f"web-vulnerability-scan/{_utc_now().strftime('%Y%m%d-%H%M%S')}",
+                "guid": self._generate_guid(f"{target_url}-{_utc_now().isoformat()}"),
             },
         }
 
@@ -112,8 +114,8 @@ class SARIFFormatter:
             rule_id = self._get_rule_id(vuln)
 
             if rule_id not in rules:
-                severity = vuln.get("severity", "medium").lower()
-                vuln_type = vuln.get("type", "unknown")
+                severity = self._severity(vuln)
+                vuln_type = str(vuln.get("type") or "unknown")
                 cwe_id = vuln.get("cwe_id", "")
                 cvss_score = vuln.get("cvss_score", 0.0)
 
@@ -150,20 +152,23 @@ class SARIFFormatter:
 
         return list(rules.values())
 
-    def _generate_results(self, vulnerabilities: list[dict], target_url: str) -> list[dict]:
+    def _generate_results(
+        self, vulnerabilities: list[dict], target_url: str, rule_index: dict[str, int] | None = None
+    ) -> list[dict]:
         """Generate SARIF results from vulnerabilities"""
         results = []
+        rule_index = rule_index or {}
 
         for vuln in vulnerabilities:
-            severity = vuln.get("severity", "medium").lower()
-            evidence = vuln.get("evidence", {})
+            severity = self._severity(vuln)
+            evidence = self._evidence(vuln)
+            rule_id = self._get_rule_id(vuln)
 
-            result = {
-                "ruleId": self._get_rule_id(vuln),
-                "ruleIndex": 0,  # Will be updated
+            result: dict[str, Any] = {
+                "ruleId": rule_id,
                 "level": self.SEVERITY_MAP.get(severity, "warning"),
                 "message": {
-                    "text": vuln.get("description", vuln.get("title", "Vulnerability detected")),
+                    "text": vuln.get("description") or vuln.get("title") or "Vulnerability detected",
                     "markdown": self._generate_message_markdown(vuln),
                 },
                 "locations": [self._generate_location(vuln, target_url)],
@@ -180,6 +185,9 @@ class SARIFFormatter:
                     "evidence": evidence,
                 },
             }
+            # ruleIndex must point at the rule's slot in tool.driver.rules.
+            if rule_id in rule_index:
+                result["ruleIndex"] = rule_index[rule_id]
 
             # Add fixes if remediation is available
             if vuln.get("remediation"):
@@ -197,8 +205,8 @@ class SARIFFormatter:
         """Generate SARIF invocation object"""
         return {
             "executionSuccessful": True,
-            "startTimeUtc": scan_data.get("timestamp", datetime.now().isoformat()),
-            "endTimeUtc": datetime.now().isoformat(),
+            "startTimeUtc": scan_data.get("timestamp") or _utc_now().isoformat(),
+            "endTimeUtc": _utc_now().isoformat(),
             "workingDirectory": {"uri": "file:///"},
             "properties": {"target_url": scan_data.get("url", ""), "modules_executed": scan_data.get("modules", [])},
         }
@@ -215,9 +223,10 @@ class SARIFFormatter:
 
     def _generate_location(self, vuln: dict, target_url: str) -> dict:
         """Generate SARIF location for vulnerability"""
-        evidence = vuln.get("evidence", {})
-        vuln_url = evidence.get("url", target_url)
-        parameter = evidence.get("parameter", "")
+        evidence = self._evidence(vuln)
+        vuln_url = str(evidence.get("url") or target_url)
+        parameter = str(evidence.get("parameter") or "")
+        payload = evidence.get("payload")
 
         return {
             "physicalLocation": {
@@ -225,7 +234,7 @@ class SARIFFormatter:
                 "region": {
                     "startLine": 1,
                     "startColumn": 1,
-                    "snippet": {"text": evidence.get("payload", "")[:200] if evidence.get("payload") else ""},
+                    "snippet": {"text": str(payload)[:200] if payload else ""},
                 },
             },
             "logicalLocations": [
@@ -239,7 +248,8 @@ class SARIFFormatter:
 
     def _generate_code_flow(self, vuln: dict, target_url: str) -> dict:
         """Generate code flow for attack visualization"""
-        evidence = vuln.get("evidence", {})
+        evidence = self._evidence(vuln)
+        vuln_url = str(evidence.get("url") or target_url)
 
         return {
             "threadFlows": [
@@ -254,15 +264,15 @@ class SARIFFormatter:
                         },
                         {
                             "location": {
-                                "message": {"text": f"Payload injected: {evidence.get('payload', '')[:50]}"},
-                                "physicalLocation": {"artifactLocation": {"uri": evidence.get("url", target_url)}},
+                                "message": {"text": f"Payload injected: {str(evidence.get('payload') or '')[:50]}"},
+                                "physicalLocation": {"artifactLocation": {"uri": vuln_url}},
                             },
                             "importance": "essential",
                         },
                         {
                             "location": {
                                 "message": {"text": "Vulnerability triggered"},
-                                "physicalLocation": {"artifactLocation": {"uri": evidence.get("url", target_url)}},
+                                "physicalLocation": {"artifactLocation": {"uri": vuln_url}},
                             },
                             "importance": "essential",
                         },
@@ -304,7 +314,7 @@ class SARIFFormatter:
 
     def _generate_message_markdown(self, vuln: dict) -> str:
         """Generate markdown message for result"""
-        evidence = vuln.get("evidence", {})
+        evidence = self._evidence(vuln)
 
         md = f"**{vuln.get('title', 'Vulnerability Detected')}**\n\n"
         md += f"{vuln.get('description', '')}\n\n"
@@ -312,7 +322,7 @@ class SARIFFormatter:
         if evidence.get("parameter"):
             md += f"- **Parameter:** `{evidence['parameter']}`\n"
         if evidence.get("payload"):
-            md += f"- **Payload:** `{evidence['payload'][:100]}`\n"
+            md += f"- **Payload:** `{str(evidence['payload'])[:100]}`\n"
         if evidence.get("url"):
             md += f"- **URL:** {evidence['url']}\n"
 
@@ -320,8 +330,8 @@ class SARIFFormatter:
 
     def _get_rule_id(self, vuln: dict) -> str:
         """Generate unique rule ID for vulnerability type"""
-        vuln_type = vuln.get("type", "unknown").lower().replace(" ", "_")
-        cwe = vuln.get("cwe_id", "")
+        vuln_type = str(vuln.get("type") or "unknown").lower().replace(" ", "_")
+        cwe = vuln.get("cwe_id") or ""
 
         if cwe:
             return f"WVS-{cwe}"
@@ -332,8 +342,8 @@ class SARIFFormatter:
         """Get tags for vulnerability"""
         tags = ["security", "dast", "web"]
 
-        vuln_type = vuln.get("type", "").lower()
-        severity = vuln.get("severity", "").lower()
+        vuln_type = str(vuln.get("type") or "").lower()
+        severity = str(vuln.get("severity") or "").lower()
 
         if severity in ["critical", "high"]:
             tags.append("critical")
@@ -402,14 +412,37 @@ class SARIFFormatter:
 
     def _generate_fingerprint(self, vuln: dict) -> str:
         """Generate unique fingerprint for vulnerability"""
-        evidence = vuln.get("evidence", {})
+        evidence = self._evidence(vuln)
         unique_string = f"{vuln.get('type', '')}-{evidence.get('url', '')}-{evidence.get('parameter', '')}"
         return hashlib.sha256(unique_string.encode()).hexdigest()
+
+    @staticmethod
+    def _severity(vuln: dict) -> str:
+        """Lower-cased severity, defaulting to medium when missing or empty."""
+        return str(vuln.get("severity") or "medium").lower()
+
+    @staticmethod
+    def _evidence(vuln: dict) -> dict[str, Any]:
+        """Evidence as a dict.
+
+        Most modules emit a dict, but some emit a string (a banner) and the
+        chain analyzer emits a list of steps; wrap those so lookups work.
+        """
+        evidence = vuln.get("evidence")
+        if isinstance(evidence, dict):
+            return evidence
+        if evidence in (None, "", []):
+            return {}
+        return {"details": evidence}
 
     def _generate_guid(self, value: str) -> str:
         """Generate GUID from string"""
         h = hashlib.md5(value.encode(), usedforsecurity=False).hexdigest()
         return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}"
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
 
 
 # Convenience function

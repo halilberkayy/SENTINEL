@@ -301,13 +301,16 @@ class MITREAttackMapper:
         self.tactic_hits = Counter()
 
         for result in scan_results:
-            vulnerabilities = result.get("vulnerabilities", [])
-            module_name = result.get("module_name", "unknown")
+            vulnerabilities = result.get("vulnerabilities") or []
+            # ScanResult uses module_name; the dashboard and SARIF shapes use module.
+            module_name = result.get("module_name") or result.get("module") or "unknown"
 
             for vuln in vulnerabilities:
-                vuln_type = vuln.get("type", "").lower()
-                severity = vuln.get("severity", "info").lower()
-                title = vuln.get("title", "Unknown Vulnerability")
+                if not isinstance(vuln, dict):
+                    continue
+                vuln_type = str(vuln.get("type") or "").lower()
+                severity = str(vuln.get("severity") or "info").lower()
+                title = vuln.get("title") or "Unknown Vulnerability"
 
                 # Look up techniques for this vulnerability type
                 techniques = self._lookup_techniques(vuln_type)
@@ -332,6 +335,12 @@ class MITREAttackMapper:
 
     def _lookup_techniques(self, vuln_type: str) -> list[dict[str, str]]:
         """Look up MITRE ATT&CK techniques for a vulnerability type."""
+        fallback = [{"id": "T1190", "name": "Exploit Public-Facing Application", "tactic": "TA0001"}]
+        # An empty type is a substring of every key; without this guard it
+        # would take whichever technique list happens to come first.
+        if not vuln_type:
+            return fallback
+
         # Direct match
         if vuln_type in VULN_TO_TECHNIQUE:
             return VULN_TO_TECHNIQUE[vuln_type]
@@ -342,7 +351,7 @@ class MITREAttackMapper:
                 return techniques
 
         # Fallback: generic initial access for unknown vulns
-        return [{"id": "T1190", "name": "Exploit Public-Facing Application", "tactic": "TA0001"}]
+        return fallback
 
     def generate_navigator_layer(
         self,
