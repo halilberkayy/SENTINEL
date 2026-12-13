@@ -50,6 +50,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package metadata said MIT; it now names the dual-tier license.
 - Three test files replaced `aiohttp` in `sys.modules` with a mock at import time, which
   leaked into every later test. The stubs are gone.
+- SARIF export crashed on any scan with an attack chain: the chain analyzer stores evidence
+  as a list of steps and the formatter called `.get` on it. String evidence (banners) failed
+  the same way. Non-dict evidence is now wrapped as `{"details": ...}`.
+- SARIF results all carried `ruleIndex: 0`, so GitHub code scanning linked every alert to
+  the first rule. Each result now points at its own rule.
+- SARIF results from `ScanEngine.export_results` showed `module: "Unknown"` (the engine
+  uses `module_name`), the formatter wrote a private `_module` key into the caller's scan
+  data, and timestamps had no timezone. All three are fixed.
+- The MITRE mapper sent findings with no `type` to whichever technique list came first in
+  its table instead of the generic `T1190` fallback.
 
 ### Added
 
@@ -123,6 +133,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `web/app.py` (1,400 lines) is split into `security.py` (auth, Host/Origin guard, CSP),
+  `state.py`, `schemas.py`, `tasks.py` and ten routers under `web/routes/`. Routes,
+  their order, the middleware chain and the OpenAPI document are unchanged, and the old
+  import paths (`sentinel_dast.web.app.app`, `scan_manager`, `resolve_tool_wordlist`, ...)
+  still work.
 - SQLi, XSS, command injection, LFI/RFI, SSRF, SSTI and XXE engines were rewritten around
   the proof oracles. Detail per engine:
   - SQLi: error, boolean, time and UNION oracles; DBMS fingerprint from the error text.
