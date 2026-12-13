@@ -21,7 +21,10 @@ from typing import Any
 from urllib.parse import unquote_plus
 
 from .detection_rules import _CATEGORY_SIGMA_TEMPLATES, _classify_finding_key
-from .log_analyzer import _ATTACK_SIGNATURES, _parse_log_line
+from .log_analyzer import _ATTACK_SIGNATURES, MAX_PATH_LENGTH, _parse_log_line
+
+# Upper bound on log lines read; the work is findings x lines.
+MAX_LOG_LINES = 200_000
 
 # Finding kinds that leave no trace in a request line.
 _NOT_IN_ACCESS_LOGS = ("cors", "missing_header", "header", "cookie", "tls", "csp", "hsts")
@@ -132,10 +135,12 @@ def _modsec_hit(path: str, category: str | None) -> bool:
 def evaluate_detection(findings: list[dict[str, Any]], access_log: str) -> PurpleReport:
     """Check each proven finding against the requests the target actually logged."""
     requests: list[str] = []
-    for line in access_log.splitlines():
-        entry = _parse_log_line(line)
+    for count, line in enumerate(access_log.splitlines()):
+        if count >= MAX_LOG_LINES:
+            break
+        entry = _parse_log_line(line[: MAX_PATH_LENGTH * 2])
         if entry is not None:
-            requests.append(_decoded(entry["path"]))
+            requests.append(_decoded(entry["path"][:MAX_PATH_LENGTH])[:MAX_PATH_LENGTH])
 
     report = PurpleReport()
     for finding in findings:

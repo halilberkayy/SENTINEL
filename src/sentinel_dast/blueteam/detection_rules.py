@@ -76,7 +76,10 @@ _CATEGORY_SIGMA_TEMPLATES: dict[str, dict[str, Any]] = {
         "mitre": ["attack.initial_access", "attack.t1190", "attack.execution", "attack.t1059"],
         "level": "high",
         "keywords": ["{{", "${", "<%=", "#{", "__globals__", "__class__", "__subclasses__", "__builtins__"],
-        "modsec_rx": r"(?i:(\{\{.*\}\}|\$\{.*\}|<%=|#\{.*\}|__(class|globals|builtins|subclasses|mro)__))",
+        # Bounded gaps: ``.*`` between the braces backtracks quadratically on long input.
+        "modsec_rx": (
+            r"(?i:(\{\{.{0,200}\}\}|\$\{.{0,200}\}|<%=|#\{.{0,200}\}" r"|__(class|globals|builtins|subclasses|mro)__))"
+        ),
         "modsec_id": 950107,
     },
     "open_redirect": {
@@ -85,8 +88,8 @@ _CATEGORY_SIGMA_TEMPLATES: dict[str, dict[str, Any]] = {
         "level": "medium",
         "keywords": ["=http://", "=https://", "=//", "=/\\", "=\\\\"],
         "modsec_rx": (
-            r"(?i:[?&][\w.-]*(url|uri|next|redirect|return|dest|destination|continue|goto|target|forward|callback)"
-            r"[\w.-]*=\s*(https?:|//|/\\|\\))"
+            r"(?i:[?&][\w.-]{0,40}(url|next|redirect|return|dest|destination|continue|goto|target|forward)"
+            r"[\w.-]{0,40}=\s{0,5}(https?:|//|/\\|\\))"
         ),
         "modsec_id": 950108,
     },

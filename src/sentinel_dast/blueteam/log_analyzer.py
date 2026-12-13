@@ -25,10 +25,15 @@ _COMBINED_LOG_RE = re.compile(
     r'(?P<status>\d{3})\s+(?P<bytes>\S+)(?:\s+"(?P<referer>[^"]*)"\s+"(?P<ua>[^"]*)")?'
 )
 
+# Bounded repeats: log lines are attacker-controlled, and an unbounded
+# ``[\w.-]*`` around the keyword backtracks quadratically on long names.
 _OPEN_REDIRECT_RE = re.compile(
-    r"(?i)[?&](?P<name>[\w.-]*(?:url|next|redirect|return|dest|destination|continue|goto|target|forward)[\w.-]*)"
-    r"=\s*(?P<value>(?:https?:|//|/\\|\\)[^&\s]*)"
+    r"(?i)[?&](?P<name>[\w.-]{0,40}(?:url|next|redirect|return|dest|destination|continue|goto|target|forward)"
+    r"[\w.-]{0,40})=\s{0,5}(?P<value>(?:https?:|//|/\\|\\)[^&\s]{0,2048})"
 )
+
+# Longer request targets are cut before matching; every signature runs on each line.
+MAX_PATH_LENGTH = 8192
 
 _ATTACK_SIGNATURES: list[tuple[str, str, str, str, re.Pattern[str]]] = [
     (
@@ -192,7 +197,7 @@ def analyze_access_logs(
             continue
         parsed_lines += 1
         ip = entry["ip"]
-        path = unquote(entry["path"])
+        path = unquote(entry["path"][:MAX_PATH_LENGTH])[:MAX_PATH_LENGTH]
         status = entry["status"]
         ua = entry["ua"]
 

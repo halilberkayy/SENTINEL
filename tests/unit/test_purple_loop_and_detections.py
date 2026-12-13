@@ -343,3 +343,32 @@ def test_purple_api_endpoint(monkeypatch):
         json={"log_text": clf("/login?next=https://www.example.com/"), "redirect_allow_hosts": ["example.com"]},
     )
     assert analyzed.status_code == 200 and analyzed.json()["alerts"] == []
+
+
+# ── Hostile log lines (ReDoS) ─────────────────────────────────────────
+
+HOSTILE_PATHS = [
+    "/?" + "a" * 20000,
+    "/?" + "url" * 7000,
+    "/?" + "next." * 5000 + "x",
+    "/?q=" + "{{" * 8000,
+    "/?q=${" + "a" * 20000,
+    "/?q=#{" + "{" * 20000,
+    "/?" + "&redirect" * 3000,
+]
+
+
+def test_hostile_lines_are_analysed_quickly():
+    import re
+    import time
+
+    log = "\n".join(clf(p) for p in HOSTILE_PATHS)
+    findings = [_finding("ssti", "{{" * 50), _finding("open_redirect", "https://evil.example")]
+
+    started = time.perf_counter()
+    analyze_access_logs(log)
+    evaluate_detection(findings, log)
+    for template in _CATEGORY_SIGMA_TEMPLATES.values():
+        for path in HOSTILE_PATHS:
+            re.search(template["modsec_rx"], path)
+    assert time.perf_counter() - started < 3.0

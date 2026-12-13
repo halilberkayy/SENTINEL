@@ -8,6 +8,7 @@ from typing import Any
 import structlog
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from sentinel_dast.blueteam.code_analyzer import get_available_sast_tools, run_blueteam_code_audit
 from sentinel_dast.blueteam.detection_rules import generate_defensive_rules
@@ -327,7 +328,7 @@ class LogAnalyzeRequest(BaseModel):
 
 class PurpleEvaluateRequest(BaseModel):
     log_text: str = Field(..., min_length=1, max_length=5_000_000)
-    findings: list[dict] = Field(default_factory=list, max_length=5000)
+    findings: list[dict] = Field(default_factory=list, max_length=2000)
     scan_id: str | None = Field(default=None, max_length=200, description="Use the findings of a stored scan")
 
 
@@ -343,7 +344,9 @@ async def generate_rules(req: RuleGenerateRequest):
 @router.post("/logs/analyze")
 async def analyze_logs(req: LogAnalyzeRequest):
     """Analyze Apache/Nginx or JSON access logs for active attacks and brute-force bursts."""
-    report = analyze_access_logs(
+    # CPU-bound over up to 2 MB of text: keep it off the event loop.
+    report = await run_in_threadpool(
+        analyze_access_logs,
         req.log_text,
         brute_force_threshold=req.brute_force_threshold,
         redirect_allow_hosts=req.redirect_allow_hosts,
@@ -381,7 +384,7 @@ async def evaluate_purple_loop(req: PurpleEvaluateRequest) -> dict[str, Any]:
             findings.extend(v for v in result.get("vulnerabilities") or [] if isinstance(v, dict))
     if not findings:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="No findings to evaluate")
-    report = evaluate_detection(findings, req.log_text)
+    report = await run_in_threadpool(evaluate_detection, findings, req.log_text)
     return {**report.to_dict(), "markdown": format_markdown(report)}
 
 
