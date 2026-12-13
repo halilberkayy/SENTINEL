@@ -105,7 +105,7 @@ def test_api_rejects_out_of_scope_before_scanning(tmp_path, monkeypatch):
 
     from sentinel_dast.web.app import app
 
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
     created = client.post(
         "/api/v1/engagements",
         json={"name": "Example", "allowed_domains": ["*.example.com"], "description": "test"},

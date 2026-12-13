@@ -139,7 +139,7 @@ def test_blueteam_repo_audit_api_and_offline_exports(tmp_path: Path, monkeypatch
         monkeypatch.delenv(var, raising=False)
 
     repo = _build_synthetic_repo(tmp_path)
-    client = TestClient(dashboard_app)
+    client = TestClient(dashboard_app, base_url="http://127.0.0.1")
 
     res = client.post("/api/v1/blueteam/repo-audit", json={"path": str(repo)})
     assert res.status_code == 200

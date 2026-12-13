@@ -109,7 +109,7 @@ async def test_playbook_runner_enforces_license_and_executes_stages_sequentially
 
 
 def test_playbook_api_list_and_license_gate():
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
     res = client.get("/api/playbooks")
     assert res.status_code == 200
     body = res.json()

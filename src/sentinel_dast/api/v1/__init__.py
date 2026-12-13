@@ -24,7 +24,14 @@ from sentinel_dast.core.config import Config
 from sentinel_dast.core.database import ScanJob, UserModel, Vulnerability, get_db, get_db_manager
 from sentinel_dast.core.exceptions import LicenseError
 from sentinel_dast.core.scanner_engine import ScannerEngine
-from sentinel_dast.core.security import AuthenticationManager, Permission, Role, User, get_license_manager
+from sentinel_dast.core.security import (
+    ROLE_PERMISSIONS,
+    AuthenticationManager,
+    Permission,
+    Role,
+    User,
+    get_license_manager,
+)
 from sentinel_dast.core.security.secrets import get_secrets_manager
 from sentinel_dast.plugins.manager import PluginManager
 
@@ -176,7 +183,12 @@ async def run_scan_background(scan_id: str, target_url: str, modules: list):
                         session.add(vuln_record)
                 await session.commit()
 
-        logger.info("Background scan completed", scan_id=scan_id, vulns_found=len(results))
+        logger.info(
+            "Background scan completed",
+            scan_id=scan_id,
+            modules_run=len(results),
+            vulns_found=sum(len(r.vulnerabilities) for r in results),
+        )
 
     except Exception as e:
         logger.error(f"Background scan failed: {e}", scan_id=scan_id)
@@ -359,34 +371,35 @@ async def get_scan_vulnerabilities(
 
 # Stats route
 @router.get("/stats", response_model=StatsResponse, tags=["System"])
-async def get_stats(request: Request, db: AsyncSession = Depends(get_db)):
+async def get_stats(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    role: Role = Depends(require_permission(Permission.SCAN_READ)),
+):
     """
-    Get system-wide statistics and metrics.
+    Scan, vulnerability and plugin statistics.
 
-    Args:
-        request: HTTP request context
-        db: Database session
-
-    Returns:
-        StatsResponse: System statistics including scan counts, vulnerabilities, users, and plugins
+    Admins (``user:manage``) see system-wide totals and the user count. Every
+    other role sees totals for its own scans only, and ``users_count`` is null,
+    so one tenant cannot size another's activity.
     """
-    # Total scans
-    total_scans_result = await db.execute(select(func.count(ScanJob.id)))
-    total_scans = total_scans_result.scalar()
+    is_admin = Permission.USER_MANAGE in ROLE_PERMISSIONS.get(role, [])
+    user_id = getattr(request.state, "user_id", None)
 
-    # Active scans
-    active_scans_result = await db.execute(select(func.count(ScanJob.id)).where(ScanJob.status == "running"))
-    active_scans = active_scans_result.scalar()
+    scan_filter = [] if is_admin else [ScanJob.user_id == user_id]
 
-    # Total vulnerabilities
-    total_vulns_result = await db.execute(select(func.count(Vulnerability.id)))
-    total_vulnerabilities = total_vulns_result.scalar()
+    total_scans = (await db.execute(select(func.count(ScanJob.id)).where(*scan_filter))).scalar() or 0
+    active_scans = (
+        await db.execute(select(func.count(ScanJob.id)).where(ScanJob.status == "running", *scan_filter))
+    ).scalar() or 0
 
-    # Users count
-    users_count_result = await db.execute(select(func.count(UserModel.id)))
-    users_count = users_count_result.scalar()
+    vuln_query = select(func.count(Vulnerability.id))
+    if not is_admin:
+        vuln_query = vuln_query.join(ScanJob, Vulnerability.scan_job_id == ScanJob.id).where(*scan_filter)
+    total_vulnerabilities = (await db.execute(vuln_query)).scalar() or 0
 
-    # Get plugin count
+    users_count = (await db.execute(select(func.count(UserModel.id)))).scalar() if is_admin else None
+
     plugin_manager = get_plugin_manager()
     plugins_count = len(plugin_manager.plugins)
 

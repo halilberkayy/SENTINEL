@@ -85,7 +85,7 @@ def test_export_endpoint_serves_pdf_md_txt_with_ai_disabled(monkeypatch: pytest.
     scan = _sample_scan()
     scan_manager.last_scan_results[scan["scan_id"]] = scan
     try:
-        client = TestClient(dashboard_app)
+        client = TestClient(dashboard_app, base_url="http://127.0.0.1")
 
         pdf_resp = client.get(f"/api/scans/{scan['scan_id']}/export?format=pdf")
         assert pdf_resp.status_code == 200

@@ -5,14 +5,17 @@ Advanced HTTPClient with connection pooling, rate limiting, and robust retry mec
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import aiohttp
 
 from .config import NetworkConfig
 
 logger = logging.getLogger(__name__)
+
+REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 
 
 def host_in_scope(url: str, target_host: str, extra_domains: list[str] | None = None) -> bool:
@@ -82,6 +85,11 @@ def _retry_after(headers: Any) -> float | None:
         return None  # HTTP-date form: fall back to the progressive delay
 
 
+def _without_headers(headers: Any, names: set[str]) -> dict[str, Any]:
+    """Copy of ``headers`` without the given (lowercase) header names."""
+    return {str(k): v for k, v in dict(headers or {}).items() if str(k).lower() not in names}
+
+
 def throttled_reason(response: Any) -> str | None:
     """Why this response exists if it is a throttle rather than an answer."""
     status = getattr(response, "status", 0)
@@ -127,6 +135,9 @@ class HTTPClient:
         self.stealth_mode = False
         self._scope_host: str | None = None
         self._scope_domains: list[str] = []
+        # Optional extra gate on top of host/domain scope, e.g. a bug bounty
+        # program's exclusions. Receives a lowercase hostname.
+        self._scope_filter: Callable[[str], bool] | None = None
         self._blocked_hosts: set[str] = set()
         # Extra headers on every request, e.g. an Authorization bearer for an
         # authenticated engagement. Set by ``set_auth_headers``.
@@ -161,7 +172,36 @@ class HTTPClient:
             raise ValueError(f"Target URL has no host: {target_url}")
         self._scope_host = host.lower().rstrip(".")
         self._scope_domains = list(extra_domains or [])
+        self._scope_filter = None
         self._blocked_hosts.clear()
+
+    def restrict_scope(self, host_filter: Callable[[str], bool] | None) -> None:
+        """Add a host predicate every request (and every redirect hop) must also pass.
+
+        Used for bug bounty programs: a wildcard may cover a host the program
+        excludes, and the exclusion has to stop traffic, not just findings.
+        """
+        self._scope_filter = host_filter
+
+    def is_in_scope(self, url: str) -> bool:
+        """True when a request to ``url`` is allowed by the bound scope."""
+        if not self._scope_host:
+            return True
+        if not host_in_scope(url, self._scope_host, self._scope_domains):
+            return False
+        if self._scope_filter is not None:
+            host = (urlparse(url).hostname or "").lower().rstrip(".")
+            try:
+                return bool(self._scope_filter(host))
+            except Exception:  # noqa: BLE001 - a broken filter fails closed
+                return False
+        return True
+
+    def _note_blocked(self, url: str) -> None:
+        blocked = urlparse(url).hostname or url
+        if blocked not in self._blocked_hosts:
+            logger.warning("Refusing off-scope request to %s", blocked)
+            self._blocked_hosts.add(blocked)
 
     def set_auth_headers(self, headers: dict[str, str] | None, cookies: dict[str, str] | None = None) -> None:
         """Send these headers/cookies with every request (authenticated scanning)."""
@@ -210,11 +250,8 @@ class HTTPClient:
         """
         Make a robust HTTP request with automatic retries, adaptive rate limiting, and evasion.
         """
-        if self._scope_host and not host_in_scope(url, self._scope_host, self._scope_domains):
-            blocked = urlparse(url).hostname or url
-            if blocked not in self._blocked_hosts:
-                logger.warning("Refusing off-scope request to %s", blocked)
-                self._blocked_hosts.add(blocked)
+        if not self.is_in_scope(url):
+            self._note_blocked(url)
             return None
 
         if self.session is None:
@@ -236,31 +273,27 @@ class HTTPClient:
         for attempt in range(self.config.max_retries + 1):
             try:
                 self.request_count += 1
-                async with self.session.request(method, url, **kwargs) as response:
+                response = await self._send(method, url, kwargs)
 
-                    # [ADAPTIVE THROTTLING] Check for WAF blocks or Rate Limits.
-                    # The body must be read before retrying: leaving it unread keeps the
-                    # connection checked out, and under burst every retry leaks one until
-                    # the pool is exhausted.
-                    if response.status in (429, 503):
-                        await response.read()
-                        if attempt >= self.config.max_retries:
-                            self.retry_count += 1
-                            return response  # hand the throttled response back, do not lose it
-                        delay = _retry_after(response.headers) or float(5 * (attempt + 1))
-                        logger.warning(
-                            "Target is throttling (%s). Cool-down %.1fs (attempt %d/%d).",
-                            response.status,
-                            delay,
-                            attempt + 1,
-                            self.config.max_retries + 1,
-                        )
-                        await asyncio.sleep(delay)
-                        continue  # Retry
+                # [ADAPTIVE THROTTLING] Check for WAF blocks or Rate Limits.
+                # _send has already read the body, so the connection is back in
+                # the pool before we sleep and retry.
+                if response.status in (429, 503):
+                    if attempt >= self.config.max_retries:
+                        self.retry_count += 1
+                        return response  # hand the throttled response back, do not lose it
+                    delay = _retry_after(response.headers) or float(5 * (attempt + 1))
+                    logger.warning(
+                        "Target is throttling (%s). Cool-down %.1fs (attempt %d/%d).",
+                        response.status,
+                        delay,
+                        attempt + 1,
+                        self.config.max_retries + 1,
+                    )
+                    await asyncio.sleep(delay)
+                    continue  # Retry
 
-                    # We consume the response immediately to keep the connection clean
-                    await response.read()
-                    return response
+                return response
 
             except (aiohttp.ClientError, asyncio.TimeoutError) as e:
                 self.error_count += 1
@@ -277,6 +310,63 @@ class HTTPClient:
 
         logger.error(f"Request permanently failed for {url} after {self.config.max_retries + 1} attempts.")
         return None
+
+    async def _send(self, method: str, url: str, kwargs: dict[str, Any]) -> aiohttp.ClientResponse:
+        """Send one logical request, following redirects one hop at a time.
+
+        aiohttp's own redirect handling cannot be used here: it would follow a
+        Location header to any host, and it forwards every header except
+        Authorization. Each hop is therefore checked against the bound scope, and
+        credentials are dropped once a redirect leaves the original host. An
+        off-scope or over-limit redirect returns the 3xx response itself.
+        """
+        assert self.session is not None
+        opts = dict(kwargs)
+        follow = bool(opts.pop("allow_redirects", True))
+        max_hops = int(opts.pop("max_redirects", self.config.max_redirects) or 0)
+        current_method = method.upper()
+        current_url = url
+        start_host = (urlparse(url).hostname or "").lower()
+        credentials_dropped = False
+
+        hop = 0
+        while True:
+            async with self.session.request(current_method, current_url, allow_redirects=False, **opts) as response:
+                # Read now so the connection returns to the pool; the body stays cached.
+                await response.read()
+
+            if not follow or response.status not in REDIRECT_STATUSES:
+                return response
+            location = response.headers.get("Location")
+            if not location or hop >= max_hops:
+                return response
+
+            next_url = urljoin(str(response.url), location)
+            if urlparse(next_url).scheme not in ("http", "https"):
+                return response
+            if not self.is_in_scope(next_url):
+                self._note_blocked(next_url)
+                return response
+
+            # Same method rewriting browsers and aiohttp apply.
+            if (response.status == 303 and current_method != "HEAD") or (
+                response.status in (301, 302) and current_method == "POST"
+            ):
+                current_method = "GET"
+                opts.pop("data", None)
+                opts.pop("json", None)
+                opts["headers"] = _without_headers(opts.get("headers"), {"content-length", "content-type"})
+
+            next_host = (urlparse(next_url).hostname or "").lower()
+            if not credentials_dropped and next_host != start_host:
+                opts["headers"] = _without_headers(
+                    opts.get("headers"),
+                    {"authorization", "cookie", "proxy-authorization"} | {k.lower() for k in self._auth_headers},
+                )
+                credentials_dropped = True
+
+            current_url = next_url
+            hop += 1
 
     # Helper methods for cleaner API
     async def get(self, url: str, **kwargs) -> aiohttp.ClientResponse | None:

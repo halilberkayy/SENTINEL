@@ -8,6 +8,7 @@ import hmac
 import logging
 import os
 import uuid
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from dotenv import load_dotenv
@@ -118,6 +119,98 @@ def verify_dashboard_credential(
             return False, "Invalid or expired bearer token"
 
     return False, "Invalid credentials"
+
+
+# ── Local-mode browser guard (DNS rebinding and cross-site requests) ──
+# Without a token the dashboard trusts whoever can reach 127.0.0.1. A web page
+# the operator happens to visit can reach it too: through DNS rebinding (its
+# own hostname resolving to 127.0.0.1) or a cross-site form/WebSocket. The
+# Host and Origin headers are what tell those apart from the operator's own tab.
+LOCAL_DASHBOARD_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+SAFE_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def _allowed_dashboard_hosts() -> set[str]:
+    extra = os.getenv("SENTINEL_WEB_ALLOWED_HOSTS", "")
+    return set(LOCAL_DASHBOARD_HOSTS) | {h.strip().lower().strip("[]") for h in extra.split(",") if h.strip()}
+
+
+def _hostname_of(value: str | None) -> str:
+    """Hostname from a Host header (``host[:port]``) or an Origin (``scheme://host[:port]``)."""
+    from urllib.parse import urlsplit
+
+    if not value:
+        return ""
+    value = value.strip()
+    if "://" not in value:
+        value = "//" + value
+    try:
+        return (urlsplit(value).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def check_local_browser_request(
+    method: str, host: str | None, origin: str | None, fetch_site: str | None
+) -> str | None:
+    """Return a refusal reason for a local-mode request a hostile page could have sent, else None."""
+    allowed = _allowed_dashboard_hosts()
+    if _hostname_of(host) not in allowed:
+        return "Host header is not a local dashboard address (possible DNS rebinding)."
+    if method.upper() in SAFE_HTTP_METHODS:
+        return None
+    if origin and origin != "null":
+        if _hostname_of(origin) not in allowed:
+            return "Cross-origin request refused."
+    elif origin == "null" or (fetch_site or "").lower() == "cross-site":
+        return "Cross-site request refused."
+    return None
+
+
+@app.middleware("http")
+async def guard_local_dashboard(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+    """In local (tokenless) mode, refuse requests that did not come from a local dashboard tab."""
+    if not is_dashboard_auth_required():
+        reason = check_local_browser_request(
+            request.method,
+            request.headers.get("host"),
+            request.headers.get("origin"),
+            request.headers.get("sec-fetch-site"),
+        )
+        if reason:
+            return JSONResponse(status_code=403, content={"detail": reason})
+    return await call_next(request)
+
+
+def dashboard_csp(host: str | None) -> str:
+    """Content-Security-Policy for the dashboard pages.
+
+    Scan results echo attacker-controlled target data into this UI, so the page
+    may only run its own scripts. Styles stay inline-capable because the
+    templates use style attributes throughout. The WebSocket is named by host
+    because older Safari releases do not match ws:// against 'self'.
+    """
+    ws_sources = ""
+    if host and all(ch.isalnum() or ch in ".-:[]" for ch in host):
+        ws_sources = f" ws://{host} wss://{host}"
+    return (
+        "default-src 'self'; script-src 'self'; "
+        "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; "
+        "font-src 'self' data: https://cdnjs.cloudflare.com https://fonts.gstatic.com; "
+        f"img-src 'self' data:; connect-src 'self'{ws_sources}; object-src 'none'; base-uri 'none'; "
+        "frame-ancestors 'none'; form-action 'self'"
+    )
+
+
+@app.middleware("http")
+async def add_dashboard_security_headers(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    response = await call_next(request)
+    response.headers.setdefault("Content-Security-Policy", dashboard_csp(request.headers.get("host")))
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    return response
 
 
 @app.middleware("http")
@@ -595,7 +688,9 @@ async def run_nuclei_scan(request: NucleiRequest, background_tasks: BackgroundTa
 
     scan_id = f"nuclei_{uuid.uuid4().hex[:8]}"
     scan_manager.active_scans[scan_id] = {"status": "starting", "tool": "nuclei", "target": request.target}
-    background_tasks.add_task(_run_tool_task, scan_id, "nuclei", request.target, request.severity)
+    background_tasks.add_task(
+        _run_tool_task, scan_id, "nuclei", request.target, request.severity, {"tags": request.tags}
+    )
     return {"scan_id": scan_id, "message": "Nuclei active template scan started"}
 
 
@@ -614,7 +709,22 @@ async def run_ffuf_scan(request: FFufRequest, background_tasks: BackgroundTasks)
 
     scan_id = f"ffuf_{uuid.uuid4().hex[:8]}"
     scan_manager.active_scans[scan_id] = {"status": "starting", "tool": "ffuf", "target": request.target}
-    background_tasks.add_task(_run_tool_task, scan_id, "ffuf", request.target)
+    wordlist = None
+    if request.wordlist:
+        wordlist = resolve_tool_wordlist(request.wordlist)
+        if wordlist is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Wordlist must be a .txt file inside wordlists/ or output/wordlists/.",
+            )
+    background_tasks.add_task(
+        _run_tool_task,
+        scan_id,
+        "ffuf",
+        request.target,
+        "quick",
+        {"wordlist": wordlist, "threads": request.threads},
+    )
     return {"scan_id": scan_id, "message": "FFuf fuzzing scan started"}
 
 
@@ -929,6 +1039,18 @@ async def get_cvss_info(vuln_type: str):
 # ── WebSocket ─────────────────────────────────────────────────────────
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
+    if not is_dashboard_auth_required():
+        # Browsers always send Origin on a WebSocket handshake; any page could
+        # otherwise open this socket and read every scan result broadcast.
+        reason = check_local_browser_request(
+            "WEBSOCKET",
+            websocket.headers.get("host"),
+            websocket.headers.get("origin"),
+            websocket.headers.get("sec-fetch-site"),
+        )
+        if reason:
+            await websocket.close(code=1008, reason=reason)
+            return
     if is_dashboard_auth_required():
         if not has_valid_dashboard_auth_config():
             await websocket.close(code=1011, reason="Dashboard auth misconfigured")
@@ -1077,8 +1199,32 @@ async def run_scan_task(scan_id: str, url: str, modules: list[str], auto: bool =
         await scan_manager.broadcast({"type": "error", "scan_id": scan_id, "message": str(e)})
 
 
-async def _run_tool_task(scan_id: str, tool: str, target: str, profile: str = "quick") -> None:
+WORDLIST_ROOTS = ("wordlists", "output/wordlists")
+
+
+def resolve_tool_wordlist(name: str) -> str | None:
+    """Resolve a user-supplied wordlist to a .txt file under the bundled or generated wordlist folders.
+
+    The path is handed to ffuf, which sends each line to the target; an
+    arbitrary path would let a dashboard user stream any local file there.
+    """
+    from pathlib import Path
+
+    candidate = Path(name)
+    for root in WORDLIST_ROOTS:
+        base = Path(root).resolve()
+        for path in (candidate, base / candidate.name):
+            resolved = path.resolve() if path.is_absolute() else (Path.cwd() / path).resolve()
+            if resolved.suffix == ".txt" and resolved.is_file() and resolved.is_relative_to(base):
+                return str(resolved)
+    return None
+
+
+async def _run_tool_task(
+    scan_id: str, tool: str, target: str, profile: str = "quick", options: dict[str, Any] | None = None
+) -> None:
     """Run an external tool scan in the background."""
+    options = options or {}
     try:
         from sentinel_dast.core.config import Config
         from sentinel_dast.core.http_client import HTTPClient
@@ -1113,12 +1259,22 @@ async def _run_tool_task(scan_id: str, tool: str, target: str, profile: str = "q
             scanner_class = FFufScanner
 
         if scanner_class:
+            # Requests made through the shared client stay on the target host,
+            # same as a regular scan.
+            bind_url = target if "://" in target else f"https://{target}"
+            http_client.bind_scope(bind_url)
             await http_client.start()
-            scanner = scanner_class(config, http_client)
+            scanner: Any = scanner_class(config, http_client)
             if tool == "nmap":
                 result = await scanner.scan(target, profile=profile)
             elif tool == "nuclei":
-                result = await scanner.scan(target, severity=profile or "critical,high,medium,low")
+                result = await scanner.scan(
+                    target, severity=profile or "critical,high,medium,low", tags=options.get("tags") or None
+                )
+            elif tool == "ffuf":
+                result = await scanner.scan(
+                    target, wordlist=options.get("wordlist"), threads=int(options.get("threads") or 20)
+                )
             else:
                 result = await scanner.scan(target)
             await http_client.close()
@@ -1184,30 +1340,47 @@ async def _generate_ai_report_task(
 
 @app.get("/api/mitre/matrix")
 async def get_mitre_matrix():
-    """Return MITRE ATT&CK tactic/technique coverage aggregated from persisted scans."""
+    """Return MITRE ATT&CK tactic/technique coverage aggregated from persisted scans.
+
+    Each tactic carries the techniques the stored findings map to, in the same
+    shape as the enterprise ``/api/v1/threats/mitre-matrix`` heatmap, so the
+    ATT&CK map page works against the local dashboard too.
+    """
     from sentinel_dast.reporting.mitre_attack_mapper import TACTICS, VULN_TO_TECHNIQUE
 
     scans = scan_manager.get_recent_scans(limit=100)
     technique_hits: dict[str, int] = {}
+    technique_info: dict[str, dict[str, str]] = {}
     for scan in scans:
-        for mod in scan.get("results", []):
+        for mod in scan.get("results", []) or []:
             for v in mod.get("vulnerabilities", []) or []:
                 vtype = str(v.get("type") or "").lower().strip()
-                mapped = VULN_TO_TECHNIQUE.get(vtype)
-                if mapped:
-                    tid = mapped[0] if isinstance(mapped, tuple | list) else str(mapped)
+                for tech in VULN_TO_TECHNIQUE.get(vtype) or []:
+                    tid = str(tech.get("id") or "") if isinstance(tech, dict) else str(tech)
+                    if not tid:
+                        continue
                     technique_hits[tid] = technique_hits.get(tid, 0) + 1
+                    if isinstance(tech, dict):
+                        technique_info.setdefault(
+                            tid, {"name": str(tech.get("name") or tid), "tactic": str(tech.get("tactic") or "")}
+                        )
 
     tactics_list = []
     for tactic_id, tactic_info in TACTICS.items():
         name = tactic_info["name"] if isinstance(tactic_info, dict) else str(tactic_info)
-        tactics_list.append({"id": tactic_id, "name": name})
+        techniques = [
+            {"id": tid, "name": info["name"], "count": technique_hits[tid]}
+            for tid, info in sorted(technique_info.items())
+            if info["tactic"] == tactic_id
+        ]
+        tactics_list.append({"id": tactic_id, "name": name, "techniques": techniques})
 
     return {
         "tactics": tactics_list,
         "mapped_vuln_types": len(VULN_TO_TECHNIQUE),
         "technique_hits": technique_hits,
         "total_hits": sum(technique_hits.values()),
+        "total_techniques_covered": len(technique_hits),
         "scans_analyzed": len(scans),
     }
 

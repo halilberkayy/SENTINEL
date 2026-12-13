@@ -58,7 +58,7 @@ async def test_ai_surface_scanner_detects_exposed_llm_and_metrics():
 
 
 def test_kev_and_owasp_2025_api_endpoints():
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1")
     adv = client.get("/api/v1/blueteam/kev/advisories")
     assert adv.status_code == 200
     assert len(adv.json()["baseline_2025_2026"]) >= 6
