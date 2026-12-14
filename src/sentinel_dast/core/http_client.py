@@ -158,6 +158,10 @@ class HTTPClient:
         # Client signed in as a second account, set by the engine for two-role
         # authorisation checks (bola_scanner). None when no second identity is given.
         self.alt_identity: HTTPClient | None = None
+        # Injection points and routes imported from API descriptions or recorded
+        # traffic; surface discovery adds the in-scope ones.
+        self.seed_points: list[Any] = []
+        self.seed_routes: list[str] = []
 
         # Enhanced connection pooling with optimizations
         self.connector_settings = {
@@ -376,6 +380,9 @@ class HTTPClient:
         """
         assert self.session is not None
         opts = dict(kwargs)
+        proxy = getattr(self.config, "proxy", None)
+        if proxy:
+            opts.setdefault("proxy", proxy)
         follow = bool(opts.pop("allow_redirects", True))
         max_hops = int(opts.pop("max_redirects", self.config.max_redirects) or 0)
         current_method = method.upper()

@@ -719,6 +719,15 @@ async def discover_surface(
     if url_points:
         surface.sources["query"] = len(url_points)
 
+    # Points imported from OpenAPI / HAR / Burp files (engine ``import_files``).
+    seeds = [point for point in getattr(client, "seed_points", None) or [] if _client_in_scope(client, point.url)]
+    if seeds:
+        surface.points.extend(seeds)
+        surface.sources["imported"] = len(seeds)
+    seed_routes = [route for route in getattr(client, "seed_routes", None) or [] if _client_in_scope(client, route)]
+    if seed_routes:
+        surface.routes.extend(seed_routes)
+
     if include_path:
         path_points = points_from_path(url)
         surface.points.extend(path_points)
@@ -767,6 +776,11 @@ async def discover_surface(
         await _crawl(client, url, html, surface, max_pages=max_pages)
 
     return surface.dedupe()
+
+
+def _client_in_scope(client: Any, url: str) -> bool:
+    check = getattr(client, "is_in_scope", None)
+    return True if check is None else bool(check(url))
 
 
 def _cookies_from_set_cookie(set_cookie: Iterable[str]) -> dict[str, str]:

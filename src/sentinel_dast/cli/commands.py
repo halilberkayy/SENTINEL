@@ -143,6 +143,24 @@ def validate_url(url: str) -> bool:
     help="Second account: login form field name=value (env:VAR allowed), posted to --login-url.",
 )
 @click.option("--alt-login-check", default=None, help="Text only the second account sees when signed in.")
+@click.option(
+    "--proxy",
+    default=None,
+    help="Send every request through this HTTP proxy, e.g. http://127.0.0.1:8080 for Burp Suite or Caido.",
+)
+@click.option(
+    "--insecure",
+    is_flag=True,
+    default=False,
+    help="Skip TLS certificate checks (needed when the proxy re-signs HTTPS and its CA is not trusted).",
+)
+@click.option(
+    "--import",
+    "import_files",
+    multiple=True,
+    type=click.Path(dir_okay=False, exists=True),
+    help="Seed the surface from an OpenAPI/Swagger (JSON/YAML), HAR or Burp XML file. Repeatable.",
+)
 @click.option("--no-crawl", is_flag=True, default=False, help="Map only the given URL, do not follow same-host links.")
 @click.option("--interactive/--no-interactive", "-i", default=True, help="Run in interactive mode")
 @click.option("--fast/--no-fast", help="Fast scan mode (reduced payloads)")
@@ -170,6 +188,9 @@ def main(
     alt_headers: tuple[str, ...],
     alt_login_fields: tuple[str, ...],
     alt_login_check: str | None,
+    proxy: str | None,
+    insecure: bool,
+    import_files: tuple[str, ...],
     no_crawl: bool,
     interactive: bool,
     fast: bool,
@@ -195,6 +216,14 @@ def main(
             sys.exit(1)
         if rate_limit is not None:
             config_obj.network.rate_limit = rate_limit
+        if proxy:
+            parsed_proxy = urlparse(proxy)
+            if parsed_proxy.scheme not in ("http", "https") or not parsed_proxy.hostname:
+                console.print(Panel("[bold red]--proxy must be an http:// or https:// URL[/bold red]"))
+                sys.exit(1)
+            config_obj.network.proxy = proxy
+        if insecure:
+            config_obj.network.verify_ssl = False
 
         # Import here to avoid circular imports and enable lazy loading
         from sentinel_dast.core.scanner_engine import ScannerEngine
@@ -263,6 +292,7 @@ def main(
             if alt_bearer:
                 scanner.alt_auth_headers["Authorization"] = f"Bearer {alt_bearer}"
             scanner.alt_auth_cookies = _parse_pairs(alt_cookies)
+            scanner.import_files = list(import_files)
         except Exception as e:
             console.print(Panel(f"[bold red]Failed to initialize scanner: {e}[/bold red]", border_style="red"))
             sys.exit(1)

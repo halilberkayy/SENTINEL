@@ -180,6 +180,8 @@ class ScannerEngine:
         self.alt_auth_cookies: dict[str, str] = {}
         self.alt_login: FormLogin | None = None
         self._alt_client: HTTPClient | None = None
+        # OpenAPI / Swagger, HAR or Burp XML files whose requests seed the surface.
+        self.import_files: list[str] = []
 
         # Lazy module cache: modules are instantiated on first use
         self._module_cache: dict[str, BaseScanner] = {}
@@ -336,6 +338,23 @@ class ScannerEngine:
             raise ScannerException(f"Permission denied: Target '{url}' is blacklisted or not in whitelist.")
 
         self.http_client.bind_scope(url, self.scope_domains)
+        if self.import_files:
+            from .imports import load_seed_file
+
+            seed_points: list[Any] = []
+            seed_routes: list[str] = []
+            for path in self.import_files:
+                points, routes = load_seed_file(path, url)
+                seed_points.extend(points)
+                seed_routes.extend(routes)
+            self.http_client.seed_points = seed_points
+            self.http_client.seed_routes = seed_routes
+            logger.info(
+                "Imported %d input(s) and %d route(s) from %d file(s)",
+                len(seed_points),
+                len(seed_routes),
+                len(self.import_files),
+            )
         if self.scope_filter is not None:
             self.http_client.restrict_scope(self.scope_filter)
         # Modules read this flag when they map the injection surface.
