@@ -75,10 +75,78 @@ _COOKIE_FLAG_RE = re.compile(r"""((?:-b|--cookie)\s+["']?)([^"'\n]+)""")
 # Query strings and urlencoded bodies (--data 'password=...&user=...'): a pair can
 # also start the string or follow a quote or whitespace.
 _QUERY_PARAM_RE = re.compile(r"""(^|[?&;'"\s])([^=&\s"'#]{1,100})=([^&\s"'#]*)""")
-# JSON bodies: "name": "value", escaped quotes inside the value included. The two
-# value alternatives are disjoint, so matching stays linear.
-_JSON_PAIR_RE = re.compile(r'("([^"\\]{1,100})"\s*:\s*")((?:[^"\\]|\\.)*)(")')
+# JSON keys, plain ("name":) or escaped inside a double-quoted shell argument
+# (\"name\":). The value's extent is found by _json_value_end, not by a regex.
+_JSON_KEY_RE = re.compile(r'(\\?")([^"\\]{1,100})\\?"\s*:\s*')
 REDACTED = "<redacted>"
+_LITERAL_STOP = set(",}] \t\r\n'\"\\")
+
+
+def _json_value_end(text: str, start: int, escaped: bool) -> int:
+    """Index just past the JSON value starting at ``start``, whatever its type."""
+    n = len(text)
+    if escaped and text.startswith('\\"', start):
+        close = text.find('\\"', start + 2)
+        return n if close < 0 else close + 2
+    if start < n and text[start] == '"':
+        i = start + 1
+        while i < n:
+            if text[i] == "\\":
+                i += 2
+            elif text[i] == '"':
+                return i + 1
+            else:
+                i += 1
+        return n
+    if start < n and text[start] in "{[":
+        depth, i, in_string = 0, start, False
+        while i < n:
+            char = text[i]
+            if in_string:
+                if char == "\\":
+                    i += 1
+                elif char == '"':
+                    in_string = False
+            elif char == '"':
+                in_string = True
+            elif char in "{[":
+                depth += 1
+            elif char in "}]":
+                depth -= 1
+                if depth == 0:
+                    return i + 1
+            i += 1
+        return n
+    i = start
+    while i < n and text[i] not in _LITERAL_STOP:
+        i += 1
+    return i
+
+
+def _masked_value(value: str) -> str:
+    if value.startswith('\\"'):
+        return '\\"' + REDACTED + '\\"'
+    if value.startswith('"'):
+        return '"' + REDACTED + '"'
+    return REDACTED
+
+
+def _mask_json_values(text: str) -> str:
+    """Mask every JSON value (string, number, literal, object, array) under a credential-like key."""
+    parts: list[str] = []
+    position = 0
+    for match in _JSON_KEY_RE.finditer(text):
+        if match.start() < position or not _sensitive(match.group(2)):
+            continue
+        value_start = match.end()
+        value_end = _json_value_end(text, value_start, escaped=match.group(1) == '\\"')
+        if value_end == value_start:
+            continue
+        parts.append(text[position:value_start])
+        parts.append(_masked_value(text[value_start:value_end]))
+        position = value_end
+    parts.append(text[position:])
+    return "".join(parts)
 
 
 def finding_id(finding: dict[str, Any]) -> str:
@@ -99,9 +167,7 @@ def mask_secrets(text: str) -> str:
     )
     text = _USER_FLAG_RE.sub(lambda m: m.group(1) + REDACTED, text)
     text = _COOKIE_FLAG_RE.sub(lambda m: m.group(1) + REDACTED, text)
-    text = _JSON_PAIR_RE.sub(
-        lambda m: m.group(1) + (REDACTED if _sensitive(m.group(2)) else m.group(3)) + m.group(4), text
-    )
+    text = _mask_json_values(text)
     return _QUERY_PARAM_RE.sub(
         lambda m: f"{m.group(1)}{m.group(2)}=" + (REDACTED if _sensitive(m.group(2)) else m.group(3)), text
     )

@@ -158,6 +158,11 @@ def test_cli_report_then_mark_then_rerun(tmp_path, monkeypatch):
         ('curl --data-urlencode "token=t-5" https://x', "t-5"),
         ("""curl --data-raw '{"user": "a", "password": "p\\"w-6"}' https://x""", "w-6"),
         ("password=first-7&q=1", "first-7"),
+        ('{"api_key": 98765, "q": 1}', "98765"),
+        ('{"token": null}', "null"),
+        ('{"secret": {"nested": "inner-8"}, "q": 1}', "inner-8"),
+        ('{"credentials": ["arr-9", "x"]}', "arr-9"),
+        ('curl --data "{\\"user\\":\\"a\\",\\"password\\":\\"esc-10\\"}" https://x', "esc-10"),
     ],
 )
 def test_credentials_are_masked_by_name(text, secret):
@@ -170,3 +175,8 @@ def test_non_secret_values_survive_masking():
         """ --data-raw '{"name": "Alice"}'\nHost: shop.example.com"""
     )
     assert mask_secrets(text) == text
+
+
+def test_json_masking_keeps_the_rest_of_the_document():
+    masked = mask_secrets('{"user": "alice", "password": "p\\"w", "items": [1, 2], "api_key": 7}')
+    assert masked == '{"user": "alice", "password": "<redacted>", "items": [1, 2], "api_key": <redacted>}'
