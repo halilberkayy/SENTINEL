@@ -82,12 +82,36 @@ REDACTED = "<redacted>"
 _LITERAL_STOP = set(",}] \t\r\n'\"\\")
 
 
+def _escaped_string_end(text: str, i: int) -> int:
+    """End of a JSON string written inside a double-quoted shell argument.
+
+    Two layers of escaping: the shell turns ``\\\\`` into ``\\`` and ``\\"`` into
+    ``"``, then JSON reads ``\\"`` as a quote inside the string. Walk shell
+    pairs, track the JSON escape state, and end at a JSON-level closing quote.
+    A bare ``"`` ends the shell argument itself, so the value is masked up to it.
+    """
+    n = len(text)
+    json_escape = False
+    while i < n:
+        if text[i] == "\\" and i + 1 < n and text[i + 1] in '\\"$`':
+            char, width = text[i + 1], 2
+        else:
+            char, width = text[i], 1
+        if json_escape:
+            json_escape = False
+        elif char == "\\":
+            json_escape = True
+        elif char == '"':
+            return i + width if width == 2 else i
+        i += width
+    return n
+
+
 def _json_value_end(text: str, start: int, escaped: bool) -> int:
     """Index just past the JSON value starting at ``start``, whatever its type."""
     n = len(text)
     if escaped and text.startswith('\\"', start):
-        close = text.find('\\"', start + 2)
-        return n if close < 0 else close + 2
+        return _escaped_string_end(text, start + 2)
     if start < n and text[start] == '"':
         i = start + 1
         while i < n:

@@ -180,3 +180,15 @@ def test_non_secret_values_survive_masking():
 def test_json_masking_keeps_the_rest_of_the_document():
     masked = mask_secrets('{"user": "alice", "password": "p\\"w", "items": [1, 2], "api_key": 7}')
     assert masked == '{"user": "alice", "password": "<redacted>", "items": [1, 2], "api_key": <redacted>}'
+
+
+def test_escaped_json_quote_inside_a_shell_argument_does_not_end_the_value():
+    # JSON value  pa"ss-11  written in a double-quoted shell argument.
+    command = r'curl --data "{\"password\":\"pa\\\"ss-11\",\"user\":\"bob\"}" https://x/login'
+    masked = mask_secrets(command)
+    assert "ss-11" not in masked and "pa" not in masked.split("password")[1].split("user")[0]
+    assert r"\"user\":\"bob\"" in masked and masked.endswith("https://x/login")
+
+
+def test_unterminated_escaped_value_is_masked_to_the_end():
+    assert "leak" not in mask_secrets(r'curl --data "{\"token\":\"abc leak')
