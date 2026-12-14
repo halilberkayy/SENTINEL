@@ -72,7 +72,12 @@ _CURL_HEADER_RE = re.compile(r"""((?:-H|--header)\s+["']?)([A-Za-z0-9_-]{1,100})
 _RAW_HEADER_RE = re.compile(r"(?m)^([A-Za-z0-9_-]{1,100})(\s*:[ \t]*)(.*)$")
 _USER_FLAG_RE = re.compile(r"""((?:-u|--user)\s+["']?)([^"'\s]+)""")
 _COOKIE_FLAG_RE = re.compile(r"""((?:-b|--cookie)\s+["']?)([^"'\n]+)""")
-_QUERY_PARAM_RE = re.compile(r"""([?&;])([^=&\s"'#]{1,100})=([^&\s"'#]*)""")
+# Query strings and urlencoded bodies (--data 'password=...&user=...'): a pair can
+# also start the string or follow a quote or whitespace.
+_QUERY_PARAM_RE = re.compile(r"""(^|[?&;'"\s])([^=&\s"'#]{1,100})=([^&\s"'#]*)""")
+# JSON bodies: "name": "value", escaped quotes inside the value included. The two
+# value alternatives are disjoint, so matching stays linear.
+_JSON_PAIR_RE = re.compile(r'("([^"\\]{1,100})"\s*:\s*")((?:[^"\\]|\\.)*)(")')
 REDACTED = "<redacted>"
 
 
@@ -94,6 +99,9 @@ def mask_secrets(text: str) -> str:
     )
     text = _USER_FLAG_RE.sub(lambda m: m.group(1) + REDACTED, text)
     text = _COOKIE_FLAG_RE.sub(lambda m: m.group(1) + REDACTED, text)
+    text = _JSON_PAIR_RE.sub(
+        lambda m: m.group(1) + (REDACTED if _sensitive(m.group(2)) else m.group(3)) + m.group(4), text
+    )
     return _QUERY_PARAM_RE.sub(
         lambda m: f"{m.group(1)}{m.group(2)}=" + (REDACTED if _sensitive(m.group(2)) else m.group(3)), text
     )

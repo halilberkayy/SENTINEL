@@ -154,6 +154,10 @@ def test_cli_report_then_mark_then_rerun(tmp_path, monkeypatch):
         ("curl --cookie sid=abc https://x", "sid=abc"),
         ("curl 'https://x/cb?access_token=tok-1&q=1'", "tok-1"),
         ("GET /a?api_key=k-2 HTTP/1.1\nHost: x\nAuthorization: Bearer b-3\nCookie: c=4", "b-3"),
+        ("curl --data 'password=hunter2&user=a' https://x/login", "hunter2"),
+        ('curl --data-urlencode "token=t-5" https://x', "t-5"),
+        ("""curl --data-raw '{"user": "a", "password": "p\\"w-6"}' https://x""", "w-6"),
+        ("password=first-7&q=1", "first-7"),
     ],
 )
 def test_credentials_are_masked_by_name(text, secret):
@@ -161,5 +165,8 @@ def test_credentials_are_masked_by_name(text, secret):
 
 
 def test_non_secret_values_survive_masking():
-    text = "curl -H 'Accept: text/html' 'https://x/search?q=<svg>&page=2'\nHost: shop.example.com"
+    text = (
+        "curl -H 'Accept: text/html' 'https://x/search?q=<svg>&page=2' --data 'user=alice'"
+        """ --data-raw '{"name": "Alice"}'\nHost: shop.example.com"""
+    )
     assert mask_secrets(text) == text
