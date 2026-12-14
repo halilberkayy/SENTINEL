@@ -26,7 +26,7 @@ import json
 import os
 import socket
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -46,13 +46,14 @@ MAX_EVENTS = 5000
 
 def build_events(results: Any, target: str, scan_id: str | None = None) -> list[dict[str, Any]]:
     """One event per finding, from ScanResult objects or their dict form."""
-    stamp = datetime.now(UTC).isoformat()
+    stamp = datetime.now(timezone.utc).isoformat()
     events: list[dict[str, Any]] = []
     for result in results or []:
         module, vulns = _as_vuln_dicts(result)
         for vuln in vulns:
             severity = str(vuln.get("severity") or "info").lower()
-            evidence = vuln.get("evidence") if isinstance(vuln.get("evidence"), dict) else {}
+            raw_evidence = vuln.get("evidence")
+            evidence: dict[str, Any] = raw_evidence if isinstance(raw_evidence, dict) else {}
             location = str(evidence.get("url") or evidence.get("matched_at") or target)
             events.append(
                 {

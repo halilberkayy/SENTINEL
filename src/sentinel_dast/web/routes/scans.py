@@ -1,8 +1,9 @@
 """Scan history, details, diff and report export."""
 
 import logging
+from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 
 from sentinel_dast._version import __version__
@@ -16,7 +17,7 @@ router = APIRouter()
 
 # ── Scan history ──────────────────────────────────────────────────────
 @router.get("/api/scans/history")
-async def get_scan_history(limit: int = 50):
+async def get_scan_history(limit: int = 50) -> dict[str, Any]:
     scans = scan_manager.get_recent_scans(limit)
     return {"scans": scans, "count": len(scans)}
 
@@ -30,11 +31,27 @@ async def get_scan_details(scan_id: str):
 
 
 @router.delete("/api/scans/{scan_id}")
-async def delete_scan(scan_id: str):
-    if scan_manager.store.delete_scan(scan_id):
+async def delete_scan(scan_id: str, request: Request) -> dict[str, str]:
+    store = scan_manager.store
+    if hasattr(store, "get_audit_log"):
+        client = request.client.host if request.client else "unknown"
+        deleted = store.delete_scan(scan_id, actor=f"dashboard@{client}")
+    else:
+        deleted = store.delete_scan(scan_id)
+    if deleted:
         scan_manager.last_scan_results.pop(scan_id, None)
         return {"message": "Scan deleted successfully"}
     raise HTTPException(status_code=404, detail="Scan not found")
+
+
+@router.get("/api/audit")
+async def get_audit_log(limit: int = 100) -> dict[str, Any]:
+    """Audit log and chain check. Available with SENTINEL_SCAN_STORE=sqlite."""
+    store = scan_manager.store
+    if not hasattr(store, "get_audit_log"):
+        raise HTTPException(status_code=404, detail="Audit log needs SENTINEL_SCAN_STORE=sqlite")
+    limit = max(1, min(int(limit), 1000))
+    return {"entries": store.get_audit_log(limit), "chain": store.verify_audit_chain()}
 
 
 @router.get("/api/scans/diff/{baseline_id}/{current_id}")

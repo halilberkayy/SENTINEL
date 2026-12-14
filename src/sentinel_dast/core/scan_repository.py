@@ -251,11 +251,21 @@ def get_memory_store() -> InMemoryScanStore:
     return _memory_store
 
 
-def get_persistent_scan_store(path: str | Path | None = None) -> FileScanStore:
-    """Get global file-backed persistent scan store."""
+def get_persistent_scan_store(path: str | Path | None = None) -> Any:
+    """Global persistent scan store: JSON file by default, SQLite with SENTINEL_SCAN_STORE=sqlite."""
     global _file_store
+    use_sqlite = os.getenv("SENTINEL_SCAN_STORE", "json").strip().lower() == "sqlite"
     if path is not None:
+        if use_sqlite:
+            from .sqlite_store import SQLiteScanStore
+
+            return SQLiteScanStore(path)
         return FileScanStore(path)
     if _file_store is None:
-        _file_store = FileScanStore()
+        if use_sqlite:
+            from .sqlite_store import SQLiteScanStore
+
+            _file_store = SQLiteScanStore()  # type: ignore[assignment]
+        else:
+            _file_store = FileScanStore()
     return _file_store
