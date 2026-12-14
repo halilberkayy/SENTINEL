@@ -14,11 +14,13 @@ from __future__ import annotations
 
 import html
 import re
+import secrets
 import sqlite3
 import subprocess
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 import jinja2
 from fastapi import FastAPI, Request
@@ -190,6 +192,78 @@ async def headers_page():
 @app.get("/safe/cors")
 async def cors_api():
     return PlainTextResponse('{"email": "user@lab.test", "api_key": "lab-key"}', media_type="application/json")
+
+
+# ── Login and per-user objects (authenticated scanning, BOLA) ─────────
+# Two accounts, a CSRF-protected login form and invoices owned by one user
+# each. /vuln/invoice returns any invoice to any signed-in user; /safe/invoice
+# checks ownership.
+LAB_USERS = {"alice": "alice-lab-pass", "bob": "bob-lab-pass"}
+INVOICES = {"1001": ("alice", "Invoice 1001 for alice: 3 laptops"), "2002": ("bob", "Invoice 2002 for bob: 1 phone")}
+_SESSIONS: dict[str, str] = {}
+_CSRF_TOKENS: set[str] = set()
+SESSION_COOKIE = "lab_session"
+
+
+def _current_user(request: Request) -> str | None:
+    return _SESSIONS.get(request.cookies.get(SESSION_COOKIE, ""))
+
+
+@app.get("/login")
+async def login_form() -> HTMLResponse:
+    token = secrets.token_urlsafe(16)
+    _CSRF_TOKENS.add(token)
+    return page(
+        '<form method="post" action="/login">'
+        f'<input type="hidden" name="csrf_token" value="{token}">'
+        '<input name="username"><input type="password" name="password">'
+        '<input type="submit" value="Sign in"></form>'
+    )
+
+
+@app.post("/login")
+async def login_submit(request: Request) -> Response:
+    form = dict(parse_qsl((await request.body()).decode("utf-8", "replace")))
+    if form.get("csrf_token") not in _CSRF_TOKENS:
+        return page("<p>Missing or stale CSRF token.</p>", 403)
+    _CSRF_TOKENS.discard(form["csrf_token"])
+    user = form.get("username", "")
+    if LAB_USERS.get(user) != form.get("password"):
+        # 200 on failure on purpose: a login check must not trust the status code.
+        return page("<p>Invalid credentials.</p>")
+    session = secrets.token_urlsafe(24)
+    _SESSIONS[session] = user
+    response = RedirectResponse("/account", status_code=303)
+    response.set_cookie(SESSION_COOKIE, session, httponly=True, samesite="lax")
+    return response
+
+
+@app.get("/account")
+async def account(request: Request) -> Response:
+    user = _current_user(request)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+    links = "".join(f'<a href="/vuln/invoice?id={i}">{i}</a>' for i, (o, _) in INVOICES.items() if o == user)
+    return page(f"<p>Signed in as {html.escape(user)}. <a href='/logout'>Sign out</a></p>{links}")
+
+
+@app.get("/vuln/invoice")
+async def vuln_invoice(request: Request, id: str = "") -> Response:
+    if not _current_user(request):
+        return page("<p>Sign in first.</p>", 401)
+    invoice = INVOICES.get(id)
+    return page(f"<p>{html.escape(invoice[1])}</p>") if invoice else page("<p>No such invoice.</p>", 404)
+
+
+@app.get("/safe/invoice")
+async def safe_invoice(request: Request, id: str = "") -> Response:
+    user = _current_user(request)
+    if not user:
+        return page("<p>Sign in first.</p>", 401)
+    invoice = INVOICES.get(id)
+    if not invoice or invoice[0] != user:
+        return page("<p>No such invoice.</p>", 404)
+    return page(f"<p>{html.escape(invoice[1])}</p>")
 
 
 @app.get("/")

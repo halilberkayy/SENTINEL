@@ -17,6 +17,7 @@ from .chain_analyzer import ChainAnalyzer
 from .config import Config
 from .exceptions import LicenseError, ScannerException
 from .http_client import HTTPClient, detect_block_reason
+from .login import FormLogin, perform_form_login
 from .orchestration import extract_signals, plan_followups
 from .security.licensing import (
     DEFENSIVE_MODULES,
@@ -108,6 +109,7 @@ MODULE_REGISTRY: dict[str, tuple[str, str]] = {
     # Bug-bounty essentials.
     "subdomain_takeover": ("sentinel_dast.modules.subdomain_takeover_scanner", "SubdomainTakeoverScanner"),
     "idor_scanner": ("sentinel_dast.modules.idor_scanner", "IDORScanner"),
+    "bola_scanner": ("sentinel_dast.modules.bola_scanner", "BOLAScanner"),
     "blind_xss": ("sentinel_dast.modules.blind_xss_scanner", "BlindXSSScanner"),
     "cache_poisoning": ("sentinel_dast.modules.cache_poisoning_scanner", "CachePoisoningScanner"),
     "oauth_scanner": ("sentinel_dast.modules.oauth_scanner", "OAuthScanner"),
@@ -169,6 +171,15 @@ class ScannerEngine:
         self.enable_dynamic_discovery = enable_dynamic_discovery
         # When True, surface discovery follows same-host links and form actions.
         self.crawl = False
+        # Optional form login run before the preflight; its session cookies are
+        # attached to every in-scope request. A failed login aborts the scan.
+        self.form_login: FormLogin | None = None
+        # Second account for two-role authorisation checks (bola_scanner): static
+        # headers/cookies, a form login with the same login page, or both.
+        self.alt_auth_headers: dict[str, str] = {}
+        self.alt_auth_cookies: dict[str, str] = {}
+        self.alt_login: FormLogin | None = None
+        self._alt_client: HTTPClient | None = None
 
         # Lazy module cache: modules are instantiated on first use
         self._module_cache: dict[str, BaseScanner] = {}
@@ -373,6 +384,15 @@ class ScannerEngine:
         try:
             await self.http_client.start()
 
+            if self.form_login is not None:
+                await perform_form_login(self.http_client, self.form_login)
+            if self.alt_login is not None or self.alt_auth_headers or self.alt_auth_cookies:
+                self._alt_client = self.http_client.with_identity(self.alt_auth_headers, self.alt_auth_cookies)
+                await self._alt_client.start()
+                if self.alt_login is not None:
+                    await perform_form_login(self._alt_client, self.alt_login)
+                self.http_client.alt_identity = self._alt_client
+
             # Preflight: if the target serves a WAF/bot-challenge or hard block,
             # every module would just analyze that protection page and report its
             # missing headers / absent content as "findings". Detect it once and
@@ -479,6 +499,9 @@ class ScannerEngine:
                     logger.info(f"Chain Analysis added {len(chains)} complex findings.")
 
         finally:
+            if self._alt_client is not None:
+                await self._alt_client.close()
+                self._alt_client = None
             await self.http_client.close()
             # The client may have been replaced with a stub (tests, plugins); close it too.
             closer = getattr(self.http_client, "close", None)

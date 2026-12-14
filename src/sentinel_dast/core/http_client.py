@@ -155,6 +155,9 @@ class HTTPClient:
         self._auth_cookies: dict[str, str] = {}
         # Surface discovery follows same-host links when the engine enables this.
         self._crawl: bool = False
+        # Client signed in as a second account, set by the engine for two-role
+        # authorisation checks (bola_scanner). None when no second identity is given.
+        self.alt_identity: HTTPClient | None = None
 
         # Enhanced connection pooling with optimizations
         self.connector_settings = {
@@ -247,6 +250,23 @@ class HTTPClient:
     def get_auth_cookies(self) -> dict[str, str]:
         return dict(self._auth_cookies)
 
+    def with_identity(
+        self, headers: dict[str, str] | None = None, cookies: dict[str, str] | None = None
+    ) -> "HTTPClient":
+        """A client for another account (or none): same config, scope and rate limit, its own session.
+
+        Used to replay a request as a second user or anonymously. The rate
+        limiter is shared so the extra identity does not raise the request rate.
+        """
+        twin = HTTPClient(self.config)
+        twin.rate_limiter = self.rate_limiter
+        twin._scope_host = self._scope_host
+        twin._scope_domains = list(self._scope_domains)
+        twin._scope_filter = self._scope_filter
+        twin._alias_hosts = set(self._alias_hosts)
+        twin.set_auth_headers(headers, cookies)
+        return twin
+
     def enable_stealth(self):
         """Compatibility flag. Requests are not rewritten."""
         self.stealth_mode = True
@@ -271,7 +291,7 @@ class HTTPClient:
                 connector=connector, timeout=timeout, headers=headers, raise_for_status=False
             )
 
-    async def close(self):
+    async def close(self) -> None:
         """Deep cleanup of connections."""
         if self.session:
             await self.session.close()

@@ -50,7 +50,7 @@ class TestModuleRegistry:
 
     def test_registry_has_all_modules(self):
         # 52 original + 10 added: 4 injection-surface, 6 bug-bounty essentials.
-        assert len(MODULE_REGISTRY) == 62
+        assert len(MODULE_REGISTRY) == 63
 
     def test_removed_stubs_are_not_registered(self):
         removed = {

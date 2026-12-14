@@ -101,6 +101,7 @@ OFFENSIVE_MODULES: frozenset[str] = frozenset(
         "request_smuggling",
         "subdomain_takeover",
         "idor_scanner",
+        "bola_scanner",
         "blind_xss",
         "cache_poisoning",
         "oauth_scanner",
