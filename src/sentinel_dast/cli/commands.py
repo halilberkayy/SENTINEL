@@ -314,6 +314,11 @@ def main(
                 summary = scanner.get_scan_summary()
                 show_scan_results(results, summary)
                 write_ci_outputs(scanner, summary, output, output_file, json_summary)
+                from sentinel_dast.core.siem import export_findings
+
+                siem_status = asyncio.run(export_findings(results, url))
+                for sink, outcome in siem_status.items():
+                    console.print(f"[cyan]SIEM {sink}:[/cyan] {outcome}")
 
                 # Generate reports
                 console.print("\n[bold cyan]Generating comprehensive security reports...[/bold cyan]")

@@ -143,6 +143,16 @@ async def run_scan_task(scan_id: str, url: str, modules: list[str], auto: bool =
         except Exception as alert_error:
             logger.warning(f"Alerting step failed: {alert_error}")
 
+        # ── SIEM export: every finding as one event (Splunk / Elastic / JSONL) ──
+        try:
+            from sentinel_dast.core.siem import export_findings
+
+            siem_status = await export_findings(results, url, scan_id=scan_id)
+            if siem_status:
+                await scan_manager.broadcast({"type": "siem", "scan_id": scan_id, "status": siem_status})
+        except Exception as siem_error:  # noqa: BLE001 - export must not fail the scan
+            logger.warning(f"SIEM export failed: {siem_error}")
+
         from sentinel_dast.reporting.ai_narrator import is_external_ai_opt_in_enabled
 
         await scan_manager.broadcast(
