@@ -107,11 +107,15 @@ stored `scan_id`. Use the target's log for the same time window as the scan.
 
 ## What this does not measure
 
-- Only eight vulnerability classes. SSRF, XXE, NoSQL injection, IDOR, deserialization,
-  request smuggling, CRLF and the authenticated-flow modules have no lab case yet.
+- Only eight vulnerability classes are scored. SSRF, XXE, NoSQL injection,
+  deserialization, request smuggling and CRLF have no lab case yet. The lab also serves a
+  CSRF-protected login, two users and `/vuln/invoice` / `/safe/invoice`; the unit tests use
+  them for form login, `bola_scanner` (found on the vulnerable twin, clean on the safe one)
+  and surface import, but they are not part of the scored table.
 - One lab, one implementation per flaw. Real applications sit behind frameworks, WAFs
   and odd encodings; a 100% here is a floor check, not a recall figure for the wild.
 - Detection in the purple loop is emulated in Python (substring match for Sigma, Python
-  `re` for ModSecurity). It is not a run of Splunk, Elastic or ModSecurity itself.
+  `re` for ModSecurity, the chained open-redirect rule as a per-argument check). It is not
+  a run of Splunk, Elastic or ModSecurity itself.
 - No comparison against third-party labs (Juice Shop, DVWA, WebGoat). Those need Docker;
   running them is a manual step.

@@ -7,6 +7,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security (benchmark and integrations round)
+
+- **Dashboard WebSocket took the token in the URL.** URLs end up in proxy and server logs.
+  `POST /api/ws/ticket` now issues a single-use ticket valid for 30 seconds, and `/ws`
+  accepts `?ticket=`. `?token=` still works, with a warning in the log.
+- **Scan history, incidents, engagements and the evidence vault were world-readable.** They
+  are now written atomically with mode 0600 in 0700 directories (`utils/private_files.py`).
+- **ReDoS in the log analyzer.** The new open-redirect signature backtracked quadratically
+  on long hostile request lines (9 KB took 0.12 s and grew with the square), and a first
+  fix that bounded the repeats could be bypassed with padding. Redirect parameters are now
+  parsed instead of matched, the SSTI signature matches opening delimiters only, nothing is
+  truncated, and request lines over 8 KB raise their own "Oversized Request Line" alert.
+  The log and purple endpoints run off the event loop. A 2 MB line is analysed in under 3 s.
+- **The generated open-redirect ModSecurity rule could be bypassed** with a long parameter
+  name. It is now a chained `ARGS` / `MATCHED_VARS_NAMES` rule.
+- **Burp XML import refuses entity declarations and external entities at the parser**
+  (pyexpat handlers), so neither entity expansion nor XXE applies.
+
+### Added (benchmark and integrations round)
+
+- **Detection benchmark** (`scripts/benchmark.py`, `benchmarks/lab_app.py`,
+  `docs/BENCHMARK.md`). A loopback-only lab with a vulnerable and a safe twin for eight
+  classes; CI fails below 85% recall or on any false positive. Current run: 8/8 found,
+  0/8 false positives.
+- **Purple Team loop** (`blueteam/purple_loop.py`, `sentinel-purple`,
+  `POST /api/v1/blueteam/purple/evaluate`). Replays proven attacks against the access log
+  and reports which ones the log analyzer, Sigma and ModSecurity rules catch. Sigma rules
+  are validated (`validate_sigma_rule`); SSTI and open-redirect detections were added.
+- **Form login before a scan** (`--login-url`, `--login-field name=value|name=env:VAR`,
+  `--login-check`). Hidden inputs such as CSRF tokens travel with the credentials, success
+  is verified, and the login URL must be in scope.
+- **`bola_scanner`** (licensed, registry now 63): replays the first account's object URLs
+  as a second account (`--alt-cookie`, `--alt-bearer`, `--alt-header`,
+  `--alt-login-field`) and anonymously; reports only when the second account gets the
+  owner's view and anonymous requests do not.
+- **Upstream proxy** (`--proxy http://127.0.0.1:8080`, `--insecure`) for Burp Suite, Caido
+  or ZAP. Scope checks still run first.
+- **Surface import** (`--import`): OpenAPI/Swagger (JSON or YAML), HAR and Burp XML seed
+  every module that maps the surface. The existing `points_from_openapi` is now used.
+- **SIEM export** (`core/siem.py`): every finding as one ECS-named event to Splunk HEC,
+  Elasticsearch `_bulk` or a 0600 JSON-lines file for Wazuh, Filebeat or Vector.
+- **SQLite scan store** (`SENTINEL_SCAN_STORE=sqlite`) with a hash-chained audit log and
+  `GET /api/audit`. JSON stays the default; a legacy `scans.json` is imported once.
+- **`sentinel-monitor`**: scheduled scans that alert only on findings new since the last
+  run (`--every 6h`, `--min-severity`, `--fail-on-new`).
+- **Bug bounty**: `sentinel-program import-scope` (HackerOne API or CSV, text lists for
+  other platforms), `report` (HackerOne / Bugcrowd drafts with CVSS, curl PoC and masked
+  credentials, skipping out-of-scope, tentative and already-reported findings), `mark` and
+  `ledger` (per-program duplicate memory).
+
+### Fixed (benchmark and integrations round)
+
+- `open_redirect_scanner` never found anything: it passed httpx's `follow_redirects` to
+  aiohttp (a swallowed `TypeError`) and tested parameters in set order, so the real
+  redirect parameter was often skipped. It now passes `allow_redirects=False` and tests
+  discovered parameters first.
+- Sigma rules used the invalid status `production` and broke on keywords containing `'`.
+- `web/tasks.py` leaked the tool HTTP client when a tool raised.
+
 ### Security
 
 - **Redirects could leave the scope and carry credentials.** The HTTP client let aiohttp

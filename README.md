@@ -16,22 +16,22 @@ A scope-locked web security platform split into two tiers: **SENTINEL Core** for
 
 | Area | What you get |
 |---|---|
-| Scanner | 62 modules, six profiles (`bounty`, `bounty_full`, `recon`, `injection`, `api`, `config`), auto mode in the dashboard that chains follow-up modules from what discovery finds, crawling of same-host links and forms |
-| Proof | 206 payload vectors, 188 of them with an automatic oracle (reflection, boolean pair, time delay, column count, OOB, field echo) |
+| Scanner | 63 modules, six profiles (`bounty`, `bounty_full`, `recon`, `injection`, `api`, `config`), auto mode in the dashboard that chains follow-up modules from what discovery finds, crawling of same-host links and forms |
+| Proof | 206 payload vectors, 188 of them with an automatic oracle (reflection, boolean pair, time delay, column count, OOB, field echo); a detection benchmark lab in CI (8/8 found, 0 false positives, see `docs/BENCHMARK.md`) |
 | Scope | Target-host lock, `--scope` for extra domains, bug bounty program files with exclusions, redirect checks on every hop |
 | Playbooks | 9 multi-stage scenarios (4 Core, 5 Licensed) with false-positive review and an evidence record |
-| Blue Team | Hardening grader, Python AST taint SAST, IaC checks, access log analysis, CISA KEV matching, Sigma/ModSecurity/Nginx rules, SHA-256 evidence vault, incident tracker |
+| Blue Team | Hardening grader, Python AST taint SAST, IaC checks, access log analysis, CISA KEV matching, validated Sigma/ModSecurity/Nginx rules, Purple Team loop (`sentinel-purple`), SIEM export (Splunk HEC, Elasticsearch, JSONL for Wazuh), scheduled diff scans (`sentinel-monitor`), SQLite history with a hash-chained audit log, SHA-256 evidence vault, incident tracker |
 | Repo audit | `sentinel-audit`: endpoints, SAST, secrets, CI/CD and supply chain across languages, with a CI gate (`--fail-on`) |
 | Output | JSON, SARIF, Markdown, HTML, PDF and plain text exports; a GitHub Action (`action.yml`) for SARIF upload |
 | Interfaces | CLI tools, a local web dashboard, and a JWT/RBAC REST API for team deployments (Docker image included) |
 
 ## How the two tiers work
 
-SENTINEL ships with 62 registered modules.
+SENTINEL ships with 63 registered modules.
 
 **SENTINEL Core** runs out of the box with no license key. It covers 21 passive and posture modules (recon, security headers, CORS, misconfiguration, policy files, JavaScript secret detection, cloud storage, dependencies, logging, and passive AI/LLM endpoint exposure) plus the full Blue Team Workbench: HTTP/TLS/DNS/SRI hardening, Python AST taint SAST, Dockerfile/Kubernetes/Terraform IaC checks, Apache/Nginx access log threat analysis, CISA KEV 2026 matching, Sigma/ModSecurity/Nginx rule generation, and a SHA-256 evidence vault with automatic secret redaction.
 
-**SENTINEL Licensed** enables the remaining 41 modules: 36 active testing modules plus the five third-party tool wrappers (`nmap`, `nuclei`, `ffuf`, `gobuster`, `nikto`). Access is enforced inside `ScannerEngine`, the CLI, and the HTTP API via offline Ed25519 tokens (`SENTINEL-LIC-V1`). Licenses support expiration dates, optional domain restrictions (`--domain`), and local revocation. A domain-restricted license has to cover every `--scope` domain too, through a wildcard, or the scan refuses to start.
+**SENTINEL Licensed** enables the remaining 42 modules: 37 active testing modules plus the five third-party tool wrappers (`nmap`, `nuclei`, `ffuf`, `gobuster`, `nikto`). Access is enforced inside `ScannerEngine`, the CLI, and the HTTP API via offline Ed25519 tokens (`SENTINEL-LIC-V1`). Licenses support expiration dates, optional domain restrictions (`--domain`), and local revocation. A domain-restricted license has to cover every `--scope` domain too, through a wildcard, or the scan refuses to start.
 
 ## Scope lock
 
@@ -83,6 +83,35 @@ sentinel -u https://app.example.com --profile injection --no-interactive \
 Same-host links are followed by default so POST endpoints are reachable; `--no-crawl` maps
 only the given URL.
 
+Sign in through the login form instead of copying cookies. Hidden inputs such as CSRF
+tokens are sent along, and `--login-check` names text that only a signed-in page shows, so
+a wrong password stops the scan instead of scanning the login page:
+
+```bash
+export APP_PASSWORD=...
+sentinel -u https://app.example.com/account --profile injection --no-interactive \
+  --login-url https://app.example.com/login \
+  --login-field email=tester@example.com --login-field password=env:APP_PASSWORD \
+  --login-check "Sign out"
+```
+
+Add a second account and `bola_scanner` checks object-level authorization: every object
+URL the first account can open is requested again as the second account and anonymously,
+and a finding needs the second account to get the owner's view while anonymous requests
+do not.
+
+```bash
+sentinel -u https://app.example.com/account -m bola_scanner --no-interactive \
+  --login-url https://app.example.com/login \
+  --login-field email=alice@example.com --login-field password=env:ALICE_PASSWORD \
+  --alt-login-field email=bob@example.com --alt-login-field password=env:BOB_PASSWORD
+```
+
+`--import` seeds the surface from an OpenAPI/Swagger file, a HAR recording or a Burp XML
+export, so typed APIs and unlinked POST endpoints are tested without crawling. `--proxy`
+sends every request through Burp Suite, Caido or ZAP (`--insecure` when the proxy re-signs
+TLS); scope checks run before anything reaches the proxy.
+
 ## Bug bounty workflow
 
 A bounty program is the authorization, so the scope lives in a file and every scan is
@@ -101,6 +130,18 @@ sentinel-playbook run bounty_recon_to_report -u https://www.optus.com.au
 sentinel-program scan optus -p injection --out-file reports/optus.json
 ```
 
+Import the scope instead of typing it (HackerOne API with `HACKERONE_API_USERNAME` /
+`HACKERONE_API_TOKEN`, a HackerOne scope CSV, or a text list for other platforms), then
+turn a scan into report drafts. Drafts skip findings that are out of scope, tentative or
+already in the program's ledger, which is how you avoid reporting your own duplicate:
+
+```bash
+sentinel-program import-scope --id acme --handle acme
+sentinel-program report acme --scan reports/acme.json --min-severity medium
+sentinel-program mark acme <draft-id> --status submitted --link <report-url>
+sentinel-program ledger acme
+```
+
 `program scan` refuses an out-of-scope target before sending a request and installs the
 program as a filter on the HTTP client, so excluded hosts receive no traffic even when a
 wildcard covers them or a redirect points there. Findings whose evidence URL falls outside
@@ -113,12 +154,28 @@ Bounty classes covered beyond the injection engines:
 | Subdomain takeover | `subdomain_takeover` | 14 hosting-service fingerprints + dangling CNAME |
 | Email spoofability | `email_security` | SPF qualifier, DMARC policy, DKIM selector, MX |
 | IDOR | `idor_scanner` | object-swap stability (listings and unstable pages excluded) |
+| BOLA (two accounts) | `bola_scanner` | second account gets the owner's object view, anonymous does not |
 | Blind XSS | `blind_xss` | OOB callback, per-input token |
 | Cache poisoning | `cache_poisoning` | poison survives a request without the header |
 | OAuth misconfiguration | `oauth_scanner` | redirect_uri accepted to attacker host, state optional, implicit flow |
 
 Profiles: `bounty` (10 modules), `bounty_full` (15), `recon` (9), `injection` (10),
 `api` (6), `config` (7).
+
+## Blue Team integrations
+
+- `sentinel-purple --scan scan.json --log access.log` replays the attacks a scan proved
+  against your access log and reports which ones the log analyzer, Sigma and ModSecurity
+  rules caught.
+- Every finding goes to the SIEM sinks you configure: `SENTINEL_SPLUNK_HEC_URL` +
+  `SENTINEL_SPLUNK_HEC_TOKEN`, `SENTINEL_ELASTIC_URL` + `SENTINEL_ELASTIC_API_KEY`, or
+  `SENTINEL_SIEM_JSONL` (a 0600 file for a Wazuh agent, Filebeat or Vector). Events use
+  Elastic Common Schema field names.
+- `sentinel-monitor -u https://app.example.com --every 6h` scans on a schedule and alerts
+  only on findings that are new since the last run. The first run records a baseline.
+- `SENTINEL_SCAN_STORE=sqlite` keeps scan history in SQLite with an append-only audit log
+  whose rows chain SHA-256 hashes; `GET /api/audit` shows the log and whether the chain
+  still verifies.
 
 ## Autonomous corporate playbooks
 

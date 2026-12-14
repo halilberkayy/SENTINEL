@@ -326,6 +326,11 @@ __all__ = ["program_cli"]
 )
 @click.option("--url", "program_url", default="", help="Program page URL")
 @click.option("--force", is_flag=True, help="Overwrite an existing program with this id")
+@click.option(
+    "--allow-unrepresented-exclusions",
+    is_flag=True,
+    help="Import even when some out-of-scope assets (CIDR ranges, non-host ids) cannot be enforced.",
+)
 def program_import_scope(
     program_id: str,
     name: str | None,
@@ -334,6 +339,7 @@ def program_import_scope(
     scope_file: str | None,
     program_url: str,
     force: bool,
+    allow_unrepresented_exclusions: bool,
 ) -> None:
     """Create a program from the platform's scope instead of typing it in.
 
@@ -342,6 +348,7 @@ def program_import_scope(
     import os
 
     from sentinel_dast.core.scope_import import (
+        ScopeImportError,
         assets_from_hackerone_csv,
         assets_from_hackerone_json,
         assets_from_text,
@@ -374,15 +381,22 @@ def program_import_scope(
         assets = assets_from_hackerone_csv(text) if "asset_type" in first_line else assets_from_text(text)
 
     try:
-        program = program_from_import(program_id, name or program_id, platform, assets, url=program_url)
-    except ProgramError as exc:
+        program = program_from_import(
+            program_id,
+            name or program_id,
+            platform,
+            assets,
+            url=program_url,
+            allow_unrepresented_exclusions=allow_unrepresented_exclusions,
+        )
+    except (ProgramError, ScopeImportError) as exc:
         console.print(f"[red]Imported scope is not usable: {exc}[/red]")
         sys.exit(1)
     path = store.save(program)
     console.print(f"[green]Saved {path}[/green]")
     console.print(program.describe())
-    if "Not imported" in program.notes:
-        console.print(f"[yellow]{program.notes.splitlines()[-1]}[/yellow]")
+    for line in program.notes.splitlines()[1:]:
+        console.print(f"[yellow]{line}[/yellow]")
 
 
 @program_cli.command("report")

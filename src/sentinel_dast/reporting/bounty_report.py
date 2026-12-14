@@ -63,19 +63,40 @@ _CVSS_KEYS = {
     "idor": "idor",
     "bola": "idor",
 }
-_SECRET_HEADER_RE = re.compile(
-    r"""(-H\s+["']?(?:Authorization|Cookie|X-Api-Key|X-Auth-Token)\s*:\s*)([^"'\n]+)""", re.I
+_SENSITIVE_NAME_RE = re.compile(
+    r"auth|token|key|secret|session|sess|cookie|csrf|xsrf|signature|sig|passw|pwd|bearer|credential", re.I
 )
-_COOKIE_FLAG_RE = re.compile(r"""((?:-b|--cookie)\s+["'])([^"']+)""")
+# Generic shapes; whether a value is masked is decided on the name, in Python,
+# so the patterns stay linear (no keyword alternation between open-ended runs).
+_CURL_HEADER_RE = re.compile(r"""((?:-H|--header)\s+["']?)([A-Za-z0-9_-]{1,100})(\s*:\s*)([^"'\n]*)""")
+_RAW_HEADER_RE = re.compile(r"(?m)^([A-Za-z0-9_-]{1,100})(\s*:[ \t]*)(.*)$")
+_USER_FLAG_RE = re.compile(r"""((?:-u|--user)\s+["']?)([^"'\s]+)""")
+_COOKIE_FLAG_RE = re.compile(r"""((?:-b|--cookie)\s+["']?)([^"'\n]+)""")
+_QUERY_PARAM_RE = re.compile(r"""([?&;])([^=&\s"'#]{1,100})=([^&\s"'#]*)""")
+REDACTED = "<redacted>"
 
 
 def finding_id(finding: dict[str, Any]) -> str:
     return hashlib.sha256(_fingerprint(finding).encode("utf-8")).hexdigest()[:12]
 
 
-def mask_secrets(command: str) -> str:
-    masked = _SECRET_HEADER_RE.sub(lambda m: m.group(1) + "<redacted>", command)
-    return _COOKIE_FLAG_RE.sub(lambda m: m.group(1) + "<redacted>", masked)
+def _sensitive(name: str) -> bool:
+    return bool(_SENSITIVE_NAME_RE.search(name))
+
+
+def mask_secrets(text: str) -> str:
+    """Mask credentials in a curl command or a raw HTTP request, by header and parameter name."""
+    text = _CURL_HEADER_RE.sub(
+        lambda m: m.group(1) + m.group(2) + m.group(3) + (REDACTED if _sensitive(m.group(2)) else m.group(4)), text
+    )
+    text = _RAW_HEADER_RE.sub(
+        lambda m: m.group(1) + m.group(2) + (REDACTED if _sensitive(m.group(1)) else m.group(3)), text
+    )
+    text = _USER_FLAG_RE.sub(lambda m: m.group(1) + REDACTED, text)
+    text = _COOKIE_FLAG_RE.sub(lambda m: m.group(1) + REDACTED, text)
+    return _QUERY_PARAM_RE.sub(
+        lambda m: f"{m.group(1)}{m.group(2)}=" + (REDACTED if _sensitive(m.group(2)) else m.group(3)), text
+    )
 
 
 def findings_with_module(data: Any) -> list[dict[str, Any]]:

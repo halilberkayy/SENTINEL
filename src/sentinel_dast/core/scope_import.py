@@ -57,6 +57,13 @@ class ImportedScope:
     ips: list[str] = field(default_factory=list)
     exclusions: list[str] = field(default_factory=list)
     untestable: list[str] = field(default_factory=list)
+    # Out-of-scope assets SENTINEL cannot express as an exclusion (CIDR ranges,
+    # identifiers that are not a host). Importing without them widens the scope.
+    unrepresented_exclusions: list[str] = field(default_factory=list)
+
+
+class ScopeImportError(ValueError):
+    """The imported scope cannot be represented without widening it."""
 
 
 def _truthy(value: Any) -> bool:
@@ -66,15 +73,21 @@ def _truthy(value: Any) -> bool:
 
 
 def _place(scope: ImportedScope, raw: str, kind: str, asset: ScopeAsset) -> None:
-    hostlike = kind in _HOST_TYPES | _WILDCARD_TYPES | _IP_TYPES or kind == ""
     host = _clean_host(raw)
-    # _clean_host would cut "10.0.0.0/8" to the single address 10.0.0.0, so a
-    # range is listed as untestable rather than turned into the wrong scope.
-    if not hostlike or _CIDR_RE.match(raw) or not _valid_host(host):
-        scope.untestable.append(f"{raw} ({asset.asset_type or 'unknown type'})")
-        return
+    representable = not _CIDR_RE.match(raw) and _valid_host(host)
+    # Exclusions first and whatever the asset type: dropping one would widen the
+    # scope a wildcard grants, so one that cannot be represented is reported.
     if not asset.in_scope:
-        scope.exclusions.append(host)
+        if representable:
+            scope.exclusions.append(host)
+        else:
+            scope.unrepresented_exclusions.append(f"{raw} ({asset.asset_type or 'unknown type'})")
+        return
+    hostlike = kind in _HOST_TYPES | _WILDCARD_TYPES | _IP_TYPES or kind == ""
+    # _clean_host would cut "10.0.0.0/8" to the single address 10.0.0.0, so an
+    # in-scope range is listed as untestable rather than turned into the wrong scope.
+    if not hostlike or not representable:
+        scope.untestable.append(f"{raw} ({asset.asset_type or 'unknown type'})")
     elif kind in _IP_TYPES or host.replace(".", "").isdigit():
         scope.ips.append(host)
     elif kind in _WILDCARD_TYPES or host.startswith("*."):
@@ -98,10 +111,26 @@ def classify(assets: Iterable[ScopeAsset]) -> ImportedScope:
 
 
 def program_from_import(
-    program_id: str, name: str, platform: str, assets: Iterable[ScopeAsset], *, url: str = ""
+    program_id: str,
+    name: str,
+    platform: str,
+    assets: Iterable[ScopeAsset],
+    *,
+    url: str = "",
+    allow_unrepresented_exclusions: bool = False,
 ) -> Program:
     scope = classify(assets)
     notes = ["Imported scope. Check it against the program page before scanning."]
+    if scope.unrepresented_exclusions:
+        if not allow_unrepresented_exclusions:
+            raise ScopeImportError(
+                "These out-of-scope assets cannot be written as exclusions, so importing would widen "
+                "the scope: "
+                + "; ".join(scope.unrepresented_exclusions)
+                + ". Edit the program file by hand, or pass --allow-unrepresented-exclusions and "
+                "make sure no in-scope wildcard covers them."
+            )
+        notes.append("OUT OF SCOPE but not enforced (add by hand): " + "; ".join(scope.unrepresented_exclusions))
     if scope.untestable:
         notes.append("Not imported (not a host SENTINEL can test): " + "; ".join(scope.untestable))
     return program_from_dict(

@@ -142,3 +142,24 @@ def test_cli_report_then_mark_then_rerun(tmp_path, monkeypatch):
     assert "0 draft(s)" in again.output and "already in ledger" in again.output
     listing = runner.invoke(program_cli, ["ledger", "shop"])
     assert key in listing.output and "duplicate" in listing.output
+
+
+@pytest.mark.parametrize(
+    "text,secret",
+    [
+        ("curl -H 'Proxy-Authorization: Basic dXNlcjpwYXNz' https://x", "dXNlcjpwYXNz"),
+        ('curl --header "X-CSRF-Token: csrf-value-1" https://x', "csrf-value-1"),
+        ("curl -H 'X-Session-Id: s-99' https://x", "s-99"),
+        ("curl -u admin:hunter2 https://x", "hunter2"),
+        ("curl --cookie sid=abc https://x", "sid=abc"),
+        ("curl 'https://x/cb?access_token=tok-1&q=1'", "tok-1"),
+        ("GET /a?api_key=k-2 HTTP/1.1\nHost: x\nAuthorization: Bearer b-3\nCookie: c=4", "b-3"),
+    ],
+)
+def test_credentials_are_masked_by_name(text, secret):
+    assert secret not in mask_secrets(text)
+
+
+def test_non_secret_values_survive_masking():
+    text = "curl -H 'Accept: text/html' 'https://x/search?q=<svg>&page=2'\nHost: shop.example.com"
+    assert mask_secrets(text) == text

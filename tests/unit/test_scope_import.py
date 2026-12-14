@@ -150,3 +150,37 @@ def test_cli_handle_needs_credentials(monkeypatch, tmp_path):
     monkeypatch.delenv("HACKERONE_API_TOKEN", raising=False)
     outcome = CliRunner().invoke(program_cli, ["import-scope", "--id", "acme", "--handle", "acme"])
     assert outcome.exit_code == 2 and "HACKERONE_API_TOKEN" in outcome.output
+
+
+def test_out_of_scope_assets_of_any_type_become_exclusions():
+    scope = classify(
+        [
+            ScopeAsset("*.example.com", "WILDCARD"),
+            ScopeAsset("*.internal.example.com", "OTHER", in_scope=False),
+            ScopeAsset("https://legacy.example.com/admin", "SOURCE_CODE", in_scope=False),
+        ]
+    )
+    assert scope.exclusions == ["*.internal.example.com", "legacy.example.com"]
+    assert scope.unrepresented_exclusions == []
+
+
+def test_unrepresentable_exclusion_refuses_the_import():
+    from sentinel_dast.core.scope_import import ScopeImportError
+
+    assets = [ScopeAsset("*.example.com", "WILDCARD"), ScopeAsset("10.0.0.0/8", "CIDR", in_scope=False)]
+    with pytest.raises(ScopeImportError, match="10.0.0.0/8"):
+        program_from_import("acme", "Acme", "hackerone", assets)
+    program = program_from_import("acme", "Acme", "hackerone", assets, allow_unrepresented_exclusions=True)
+    assert "OUT OF SCOPE but not enforced" in program.notes and "10.0.0.0/8" in program.notes
+
+
+def test_cli_refuses_lossy_import(tmp_path, monkeypatch):
+    from click.testing import CliRunner
+
+    from sentinel_dast.cli.program_cli import program_cli
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "t.txt").write_text("*.example.org\n- 192.0.2.0/24\n")
+    outcome = CliRunner().invoke(program_cli, ["import-scope", "--id", "x1", "--file", "t.txt"])
+    assert outcome.exit_code == 1 and "widen" in outcome.output
+    assert not (tmp_path / "config" / "programs" / "x1.yml").exists()
