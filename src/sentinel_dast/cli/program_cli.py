@@ -305,3 +305,192 @@ def program_remove(program_id, yes):
 
 
 __all__ = ["program_cli"]
+
+
+@program_cli.command("import-scope")
+@click.option("--id", "program_id", required=True, help="Program id for config/programs/<id>.yml")
+@click.option("--name", default=None, help="Program name (defaults to the id)")
+@click.option(
+    "--platform",
+    type=click.Choice(["hackerone", "bugcrowd", "intigriti", "yeswehack", "self-hosted", "unknown"]),
+    default="hackerone",
+    show_default=True,
+)
+@click.option("--handle", default=None, help="HackerOne program handle: fetch the scope from the Hacker API.")
+@click.option(
+    "--file",
+    "scope_file",
+    type=click.Path(dir_okay=False, exists=True),
+    default=None,
+    help="HackerOne scope CSV, or a text list (one target per line, '-' for exclusions).",
+)
+@click.option("--url", "program_url", default="", help="Program page URL")
+@click.option("--force", is_flag=True, help="Overwrite an existing program with this id")
+def program_import_scope(
+    program_id: str,
+    name: str | None,
+    platform: str,
+    handle: str | None,
+    scope_file: str | None,
+    program_url: str,
+    force: bool,
+) -> None:
+    """Create a program from the platform's scope instead of typing it in.
+
+    The HackerOne API reads HACKERONE_API_USERNAME and HACKERONE_API_TOKEN from the environment.
+    """
+    import os
+
+    from sentinel_dast.core.scope_import import (
+        assets_from_hackerone_csv,
+        assets_from_hackerone_json,
+        assets_from_text,
+        fetch_hackerone_scope,
+        program_from_import,
+    )
+
+    if bool(handle) == bool(scope_file):
+        raise click.UsageError("Give exactly one of --handle or --file.")
+    store = ProgramStore()
+    if store.path_for(program_id).exists() and not force:
+        raise click.UsageError(f"Program '{program_id}' exists; pass --force to overwrite it.")
+
+    if handle:
+        username = os.getenv("HACKERONE_API_USERNAME")
+        token = os.getenv("HACKERONE_API_TOKEN")
+        if not username or not token:
+            raise click.UsageError("Set HACKERONE_API_USERNAME and HACKERONE_API_TOKEN to use --handle.")
+        try:
+            pages = asyncio.run(fetch_hackerone_scope(handle, username, token))
+        except (PermissionError, LookupError, RuntimeError) as exc:
+            console.print(f"[red]{exc}[/red]")
+            sys.exit(1)
+        assets = assets_from_hackerone_json(pages)
+        program_url = program_url or f"https://hackerone.com/{handle}"
+    else:
+        with open(str(scope_file), encoding="utf-8") as handle_file:
+            text = handle_file.read()
+        first_line = text.splitlines()[0].lower() if text.strip() else ""
+        assets = assets_from_hackerone_csv(text) if "asset_type" in first_line else assets_from_text(text)
+
+    try:
+        program = program_from_import(program_id, name or program_id, platform, assets, url=program_url)
+    except ProgramError as exc:
+        console.print(f"[red]Imported scope is not usable: {exc}[/red]")
+        sys.exit(1)
+    path = store.save(program)
+    console.print(f"[green]Saved {path}[/green]")
+    console.print(program.describe())
+    if "Not imported" in program.notes:
+        console.print(f"[yellow]{program.notes.splitlines()[-1]}[/yellow]")
+
+
+@program_cli.command("report")
+@click.argument("program_id")
+@click.option(
+    "--scan", "scan_path", required=True, type=click.Path(exists=True, dir_okay=False), help="Scan JSON export"
+)
+@click.option(
+    "--platform",
+    type=click.Choice(["auto", "hackerone", "bugcrowd"]),
+    default="auto",
+    show_default=True,
+    help="Draft layout; auto uses the program's platform.",
+)
+@click.option(
+    "--min-severity",
+    type=click.Choice(["info", "low", "medium", "high", "critical"]),
+    default="low",
+    show_default=True,
+)
+@click.option("--out-dir", default=None, help="Where drafts go (default output/bounty/<program>/drafts)")
+@click.option("--include-known", is_flag=True, help="Also draft findings already in the ledger.")
+@click.option("--include-tentative", is_flag=True, help="Also draft tentative findings.")
+def program_report(
+    program_id: str,
+    scan_path: str,
+    platform: str,
+    min_severity: str,
+    out_dir: str | None,
+    include_known: bool,
+    include_tentative: bool,
+) -> None:
+    """Write HackerOne / Bugcrowd report drafts for new, in-scope findings of a scan."""
+    import json
+    from pathlib import Path
+
+    from sentinel_dast.reporting.bounty_report import (
+        Ledger,
+        finding_id,
+        findings_with_module,
+        render_draft,
+        select_findings,
+    )
+    from sentinel_dast.utils.private_files import ensure_private_dir, write_private_text
+
+    try:
+        program = ProgramStore().load(program_id)
+    except ProgramError as exc:
+        raise click.ClickException(str(exc)) from exc
+    with open(scan_path, encoding="utf-8") as handle:
+        findings = findings_with_module(json.load(handle))
+    layout = program.platform if platform == "auto" else platform
+    ledger = Ledger(program.id)
+    chosen, skipped = select_findings(
+        findings,
+        allows=program.allows,
+        ledger=ledger,
+        min_severity=min_severity,
+        include_known=include_known,
+        include_tentative=include_tentative,
+    )
+    target_dir = ensure_private_dir(Path(out_dir) if out_dir else ledger.directory / program.id / "drafts")
+    table = Table(title=f"{program.name}: {len(chosen)} draft(s), {len(skipped)} skipped")
+    for column in ("id", "severity", "title", "result"):
+        table.add_column(column)
+    for finding in chosen:
+        key = finding_id(finding)
+        path = target_dir / f"{key}.md"
+        write_private_text(path, render_draft(finding, platform=layout, program_name=program.name))
+        ledger.record(finding, "drafted")
+        table.add_row(key, str(finding.get("severity", "")), str(finding.get("title", ""))[:60], str(path))
+    for finding, reason in skipped:
+        table.add_row(finding_id(finding), str(finding.get("severity", "")), str(finding.get("title", ""))[:60], reason)
+    console.print(table)
+
+
+@program_cli.command("mark")
+@click.argument("program_id")
+@click.argument("draft_id")
+@click.option(
+    "--status",
+    required=True,
+    type=click.Choice(["drafted", "submitted", "duplicate", "accepted", "informative", "not-applicable", "resolved"]),
+)
+@click.option("--link", default="", help="Report URL on the platform")
+def program_mark(program_id: str, draft_id: str, status: str, link: str) -> None:
+    """Record what happened to a draft (submitted, duplicate, accepted ...)."""
+    from sentinel_dast.reporting.bounty_report import Ledger
+
+    try:
+        entry = Ledger(program_id.lower()).mark(draft_id, status, link)
+    except KeyError as exc:
+        raise click.ClickException(f"No draft {draft_id} in the {program_id} ledger.") from exc
+    console.print(f"[green]{draft_id}[/green] {entry['title']}: {entry['status']}")
+
+
+@program_cli.command("ledger")
+@click.argument("program_id")
+def program_ledger(program_id: str) -> None:
+    """List every finding drafted for a program and its status."""
+    from sentinel_dast.reporting.bounty_report import Ledger
+
+    entries = Ledger(program_id.lower()).load()
+    table = Table(title=f"{program_id}: {len(entries)} finding(s)")
+    for column in ("id", "status", "severity", "title", "link"):
+        table.add_column(column)
+    for key, entry in sorted(entries.items(), key=lambda item: item[1].get("first_seen", "")):
+        table.add_row(
+            key, entry.get("status", ""), entry.get("severity", ""), entry.get("title", "")[:60], entry.get("link", "")
+        )
+    console.print(table)
