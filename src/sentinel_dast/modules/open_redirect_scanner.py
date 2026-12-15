@@ -5,6 +5,7 @@ Open Redirect scanner module - Advanced Implementation.
 import logging
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from ..core.proof import Budget
 from .base_scanner import BaseScanner, Vulnerability
@@ -88,11 +89,12 @@ class OpenRedirectScanner(BaseScanner):
             processed = 0
 
             budget = Budget(_budget_seconds(self.config))
+            current = {k: v[0] for k, v in parse_qs(urlsplit(url).query, keep_blank_values=True).items() if v}
             for param in target_params:
                 if budget.exhausted:
                     logger.info("Open redirect budget spent after %ss", round(budget.elapsed))
                     break
-                for payload_info in payloads:
+                for payload_info in self._allowlist_payloads(current.get(param, "")) + payloads:
                     payload = payload_info["payload"]
                     technique = payload_info["technique"]
 
@@ -128,6 +130,32 @@ class OpenRedirectScanner(BaseScanner):
         except Exception as e:
             logger.exception(f"Open Redirect scan failed: {e}")
             return self._format_result("Error", f"Internal error: {e}", [])
+
+    @staticmethod
+    def _allowlist_payloads(original: str) -> list[dict[str, str]]:
+        """Payloads built from the URL the parameter already carries.
+
+        An allow-list that checks "contains" or "starts with" the trusted URL
+        (rather than parsing the destination host) accepts these, while the
+        browser still lands on evil.com. Only for a value that is an absolute URL.
+        """
+        parts = urlsplit(original.strip())
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            return []
+        host = parts.hostname
+        rest = original.strip()[len(f"{parts.scheme}://{parts.netloc}") :]
+        return [
+            {"payload": f"https://evil.com/?r={original}", "technique": "Allow-list bypass (trusted URL in query)"},
+            {"payload": f"https://evil.com/#{original}", "technique": "Allow-list bypass (trusted URL in fragment)"},
+            {
+                "payload": f"{parts.scheme}://{host}.evil.com{rest}",
+                "technique": "Allow-list bypass (trusted host as subdomain)",
+            },
+            {
+                "payload": f"{parts.scheme}://{host}@evil.com{rest}",
+                "technique": "Allow-list bypass (trusted host as userinfo)",
+            },
+        ]
 
     def _generate_payloads(self) -> list[dict[str, str]]:
         """Generate comprehensive redirect payloads with bypass techniques."""

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
-from .base_scanner import BaseScanner
+from .base_scanner import BaseScanner, response_text
 
 logger = logging.getLogger(__name__)
 
@@ -252,7 +252,7 @@ class SupplyChainScanner(BaseScanner):
             if not response:
                 return
 
-            content = response.text if hasattr(response, "text") else str(response.content)
+            content = await response_text(response)
 
             # Extract script sources
             script_pattern = r'<script[^>]*src=[\'"]([^\'"]+)[\'"]'
@@ -283,7 +283,7 @@ class SupplyChainScanner(BaseScanner):
             if not response:
                 return
 
-            content = response.text if hasattr(response, "text") else str(response.content)
+            content = await response_text(response)
 
             # Library detection patterns
             version_patterns = {
@@ -400,8 +400,8 @@ class SupplyChainScanner(BaseScanner):
                 try:
                     response = await self.http_client.get(test_url)
 
-                    if response and response.status_code == 200:
-                        content = response.text if hasattr(response, "text") else ""
+                    if response and response.status == 200:
+                        content = await response_text(response)
                         content_type = response.headers.get("Content-Type", "")
 
                         # Verify it's actually the file (not a 404 page)
@@ -524,7 +524,7 @@ class SupplyChainScanner(BaseScanner):
             if not response:
                 return
 
-            content = response.text if hasattr(response, "text") else ""
+            content = await response_text(response)
 
             # Find all script and link tags with external sources
             cdn_patterns = [
@@ -575,7 +575,7 @@ class SupplyChainScanner(BaseScanner):
             if not response:
                 return
 
-            content = response.text if hasattr(response, "text") else ""
+            content = await response_text(response)
 
             # Extract inline scripts
             script_pattern = r"<script[^>]*>(.*?)</script>"
@@ -610,7 +610,7 @@ class SupplyChainScanner(BaseScanner):
             if not response:
                 return
 
-            content = response.text if hasattr(response, "text") else ""
+            content = await response_text(response)
 
             # Find all external resources
             src_pattern = r'(?:src|href)=[\'"]([^\'"]+)[\'"]'

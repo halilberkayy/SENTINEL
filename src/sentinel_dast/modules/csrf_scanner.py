@@ -3,6 +3,7 @@ Cross-Site Request Forgery (CSRF) vulnerability scanner module.
 """
 
 import logging
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -39,6 +40,28 @@ class CsrfScanner(BaseScanner):
             self._update_progress(progress_callback, 40, "Analyzing forms")
             forms = soup.find_all("form")
             for form in forms:
+                if form.get("method", "get").lower() != "post" and self._is_state_changing_get(form):
+                    if not self._check_form_for_token(form):
+                        fields = sorted({(i.get("name") or "") for i in form.find_all("input") if i.get("name")})
+                        vulnerabilities.append(
+                            self._create_vulnerability(
+                                title="State-Changing GET Form Without Anti-CSRF Token",
+                                description=(
+                                    f"A form at {url} submits by GET and carries fields that change account state "
+                                    f"({', '.join(fields)[:120]}) with no CSRF token. A link or an <img> tag on "
+                                    "any site can submit it with the victim's session."
+                                ),
+                                severity="medium",
+                                type="csrf",
+                                evidence={"form_action": form.get("action"), "method": "GET", "fields": fields},
+                                cwe_id="CWE-352",
+                                remediation=(
+                                    "Change state only on POST (or PUT/DELETE), require a per-session CSRF token, "
+                                    "and ask for the current password before changing it."
+                                ),
+                            )
+                        )
+                    continue
                 if form.get("method", "get").lower() == "post":
                     has_token = self._check_form_for_token(form)
                     if not has_token:
@@ -81,6 +104,17 @@ class CsrfScanner(BaseScanner):
         except Exception as e:
             logger.exception(f"CSRF scan failed: {e}")
             return self._format_result("Error", f"Internal error: {e}", [])
+
+    _STATE_FIELD_RE = re.compile(r"pass(?:word|wd)?|e-?mail|delete|remove|transfer|amount|role|admin", re.I)
+
+    def _is_state_changing_get(self, form) -> bool:
+        """A GET form with a password field or a field whose name says it changes state."""
+        for inp in form.find_all("input"):
+            if (inp.get("type") or "").lower() == "password":
+                return True
+            if self._STATE_FIELD_RE.search(inp.get("name") or ""):
+                return True
+        return False
 
     def _check_form_for_token(self, form) -> bool:
         """Check if form has a potential CSRF token."""

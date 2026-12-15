@@ -387,13 +387,22 @@ def _parse_forms(html: str, base_url: str) -> list[dict[str, Any]]:
         enctype = (enctype_match.group(1) if enctype_match else "").lower()
 
         inputs: dict[str, str] = {}
-        for tag in re.finditer(r"<(input|textarea|select)\b([^>]*)>", inner, re.I):
+        submit: dict[str, str] = {}
+        for tag in re.finditer(r"<(input|textarea|select|button)\b([^>]*)>", inner, re.I):
             tag_attrs = tag.group(2)
             name_match = re.search(r"""name\s*=\s*["']([^"']+)["']""", tag_attrs, re.I)
             if not name_match:
                 continue
             type_match = re.search(r"""type\s*=\s*["']([^"']*)["']""", tag_attrs, re.I)
-            input_type = (type_match.group(1) if type_match else "text").lower()
+            default_type = "submit" if tag.group(1).lower() == "button" else "text"
+            input_type = (type_match.group(1) if type_match else default_type).lower()
+            if input_type == "submit" and not submit:
+                # A browser sends the name=value of the button that submitted the
+                # form, and server code often checks for it (PHP's
+                # isset($_POST['Submit'])). Sent with the form, never injected.
+                value_match = re.search(r"""value\s*=\s*["']([^"']*)["']""", tag_attrs, re.I)
+                submit[name_match.group(1)] = value_match.group(1) if value_match else ""
+                continue
             if input_type in {"submit", "button", "reset", "file", "image"}:
                 continue
             value_match = re.search(r"""value\s*=\s*["']([^"']*)["']""", tag_attrs, re.I)
@@ -406,6 +415,7 @@ def _parse_forms(html: str, base_url: str) -> list[dict[str, Any]]:
                     "method": method,
                     "enctype": enctype,
                     "inputs": inputs,
+                    "submit": submit,
                     "has_file": "file" in inner.lower(),
                 }
             )
@@ -582,7 +592,7 @@ def points_from_forms(html: str, base_url: str) -> list[InjectionPoint]:
                     url=form["action"],
                     original_value=value,
                     hint=classify_hint(name),
-                    form=dict(form["inputs"]),
+                    form={**form["inputs"], **form["submit"]},
                     content_type=(
                         "multipart/form-data" if location == "multipart" else "application/x-www-form-urlencoded"
                     ),

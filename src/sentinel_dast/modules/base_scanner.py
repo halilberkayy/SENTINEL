@@ -91,6 +91,51 @@ class Vulnerability:
             pass
 
 
+def _with_param(url: str, param: str, payload: str) -> str:
+    """``url`` with ``param`` set to ``payload``: replaced where it already is, else appended.
+
+    Appending a second copy (``?to=a&to=payload``) is read differently by each
+    framework: PHP and Starlette take the last, Flask and Django's ``get`` the
+    first (the payload is never seen), Express builds an array (usually a 500).
+    The payload is written as given, as before; other parameters are untouched.
+    """
+    base, hash_mark, fragment = url.partition("#")
+    path, question, query = base.partition("?")
+    segments = [seg for seg in query.split("&") if seg] if question else []
+    replaced = False
+    kept = []
+    for seg in segments:
+        if seg.split("=", 1)[0] == param:
+            if not replaced:
+                kept.append(f"{param}={payload}")
+                replaced = True
+            continue  # drop further copies of the same parameter
+        kept.append(seg)
+    if not replaced:
+        kept.append(f"{param}={payload}")
+    return f"{path}?{'&'.join(kept)}" + (f"#{fragment}" if hash_mark else "")
+
+
+async def response_text(response: Any, limit: int = 500_000) -> str:
+    """The body of an aiohttp response as text, or "" if it cannot be read.
+
+    ``ClientResponse.text`` is a coroutine method: reading it as an attribute
+    gives the bound method, not the body.
+    """
+    reader = getattr(response, "text", None)
+    try:
+        if callable(reader):
+            try:
+                value = await reader(errors="replace")
+            except TypeError:  # a stub whose text() takes no arguments
+                value = await reader()
+        else:
+            value = reader
+    except Exception:  # noqa: BLE001 - an unreadable body is an empty one here
+        return ""
+    return str(value or "")[:limit]
+
+
 class BaseScanner(ABC):
     """Abstract foundation for all security modules."""
 
@@ -249,11 +294,7 @@ class BaseScanner(ABC):
         """Test a payload on a specific parameter."""
         try:
             if method.upper() == "GET":
-                # Add payload to URL parameter
-                parsed = urlparse(url)
-                separator = "&" if parsed.query else "?"
-                test_url = f"{url}{separator}{param}={payload}"
-                response = await self.http_client.get(test_url, **kwargs)
+                response = await self.http_client.get(_with_param(url, param, payload), **kwargs)
             else:  # POST
                 data = {param: payload}
                 response = await self.http_client.post(url, data=data, **kwargs)

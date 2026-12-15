@@ -106,12 +106,15 @@ jobs:
         run: |
           pip install "pysigma==1.5.1" "pysigma-backend-elasticsearch==2.1.1"
           python scripts/siem_live_check.py --bench-json benchmark.json --json siem.json --markdown siem.md --min-detected 0.9
+      - name: Run the Wazuh rules through wazuh-logtest
+        run: python scripts/wazuh_live_check.py --markdown wazuh.md
       - name: Publish the tables
         if: always()
         run: |
           test -f benchmark.md && cat benchmark.md >> "$GITHUB_STEP_SUMMARY" || true
           test -f waf.md && cat waf.md >> "$GITHUB_STEP_SUMMARY" || true
           test -f siem.md && cat siem.md >> "$GITHUB_STEP_SUMMARY" || true
+          test -f wazuh.md && cat wazuh.md >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -123,6 +126,34 @@ jobs:
             waf.md
             siem.json
             siem.md
+            wazuh.md
+
+  realapp:
+    name: Recall on Juice Shop and DVWA
+    # Third-party vulnerable apps, run on 127.0.0.1 inside the runner. Below 80%
+    # fails: blind (time-based) cases can flake on a slow runner.
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install runtime deps
+        run: pip install -r requirements.txt
+      - name: Scan the documented weaknesses
+        run: python scripts/realapp_check.py --json realapp.json --markdown realapp.md --min-recall 0.8
+      - name: Publish the table
+        if: always()
+        run: test -f realapp.md && cat realapp.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: realapp
+          path: |
+            realapp.json
+            realapp.md
 
   security:
     name: Security scan (advisory)

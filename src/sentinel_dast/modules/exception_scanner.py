@@ -9,7 +9,7 @@ import re
 from typing import Any
 from urllib.parse import urljoin
 
-from .base_scanner import BaseScanner
+from .base_scanner import BaseScanner, response_text
 
 logger = logging.getLogger(__name__)
 
@@ -195,6 +195,7 @@ class ExceptionScanner(BaseScanner):
             # Non-existent paths
             (urljoin(url, "/nonexistent_path_12345"), "GET", None),
             (urljoin(url, "/api/v999/test"), "GET", None),
+            (urljoin(url, "/rest/sentinel-unknown-route"), "GET", None),
             (urljoin(url, "/.git/config"), "GET", None),
             # Malformed requests
             (url, "GET", {"id": "'; DROP TABLE--"}),
@@ -210,9 +211,11 @@ class ExceptionScanner(BaseScanner):
                 else:
                     response = await self.http_client.post(test_url, data=params)
 
-                if response:
-                    content = response.text if hasattr(response, "text") else str(response.content)
-                    await self._analyze_error_response(test_url, content, response.status_code)
+                # Only an error response counts: an ordinary page that happens to
+                # contain "token: ..." in inline script is not an error disclosure.
+                if response and response.status >= 400:
+                    content = await response_text(response)
+                    await self._analyze_error_response(test_url, content, response.status)
 
             except Exception as e:
                 logger.debug(f"Error testing exception handling for {test_url}: {e}")
@@ -266,11 +269,11 @@ class ExceptionScanner(BaseScanner):
             # Test with completely empty request
             try:
                 response = await self.http_client.post(test_url, json={})
-                if response and response.status_code in [200, 500]:
-                    content = response.text if hasattr(response, "text") else ""
+                if response and response.status in [200, 500]:
+                    content = await response_text(response)
 
                     # Check for improper handling
-                    if response.status_code == 500:
+                    if response.status == 500:
                         self.vulnerabilities.append(
                             {
                                 "type": "missing_param_handling",
@@ -327,7 +330,7 @@ class ExceptionScanner(BaseScanner):
                 try:
                     response = await self.http_client.get(test_url, headers=headers)
 
-                    if response and response.status_code == 200:
+                    if response and response.status == 200:
                         self.vulnerabilities.append(
                             {
                                 "type": "fail_open",
@@ -362,8 +365,8 @@ class ExceptionScanner(BaseScanner):
                 response = await self.http_client.post(url, json=payload, timeout=10)
 
                 # If server doesn't limit, it might be vulnerable
-                if response and response.status_code != 413:  # Not "Payload Too Large"
-                    content = response.text if hasattr(response, "text") else ""
+                if response and response.status != 413:  # Not "Payload Too Large"
+                    content = await response_text(response)
 
                     if "memory" in content.lower() or "heap" in content.lower():
                         self.vulnerabilities.append(
@@ -417,8 +420,8 @@ class ExceptionScanner(BaseScanner):
                 headers = {"Content-Type": content_type} if content_type else {}
                 response = await self.http_client.post(url, data='{"test": "data"}', headers=headers)
 
-                if response and response.status_code == 500:
-                    content = response.text if hasattr(response, "text") else ""
+                if response and response.status == 500:
+                    content = await response_text(response)
 
                     # Check for unhandled exception indicators
                     for pattern in self.sensitive_patterns["stack_trace"]:
@@ -446,7 +449,7 @@ class ExceptionScanner(BaseScanner):
             try:
                 response = await self.http_client.request(method, url)
 
-                if response and response.status_code == 500:
+                if response and response.status == 500:
                     self.vulnerabilities.append(
                         {
                             "type": "method_exception",

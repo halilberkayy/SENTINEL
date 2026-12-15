@@ -113,7 +113,7 @@ async def perform_form_login(client: Any, login: FormLogin) -> dict[str, str]:
     action, method, data = login.url, "POST", dict(login.fields)
     if form is not None:
         # Hidden inputs first so the supplied credentials win on a name clash.
-        data = {**form["inputs"], **login.fields}
+        data = {**form["inputs"], **form.get("submit", {}), **login.fields}
         action = form["action"] or login.url
         method = form["method"] if form["method"] in {"POST", "GET"} else "POST"
     if not client.is_in_scope(action):
