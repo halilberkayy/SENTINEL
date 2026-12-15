@@ -37,7 +37,16 @@ from typing import Any
 
 import aiohttp
 
-from .programs import Program, _clean_host, _looks_like_range, _networks, _valid_host, header_problem, program_from_dict
+from .programs import (
+    Program,
+    _clean_host,
+    _looks_like_range,
+    _networks,
+    _valid_host,
+    header_problem,
+    import_header_allowed,
+    program_from_dict,
+)
 
 HACKERONE_API = "https://api.hackerone.com/v1"
 INTIGRITI_API = "https://api.intigriti.com/external/researcher/v1"
@@ -136,6 +145,7 @@ class ProgramRules:
     rate_limit: float = 0.0  # the strictest requests-per-second figure found
     headers: dict[str, str] = field(default_factory=dict)  # concrete values, applied
     header_templates: dict[str, str] = field(default_factory=dict)  # placeholders, to fill in
+    refused_headers: dict[str, str] = field(default_factory=dict)  # not identification headers: not applied
 
 
 def rules_from_text(text: str) -> ProgramRules:
@@ -153,6 +163,9 @@ def rules_from_text(text: str) -> ProgramRules:
         rules.rate_limit = round(min(rates), 3)
     for name, value in _HEADER_RULE_RE.findall(text or ""):
         value = value.rstrip(".)")  # sentence punctuation is not part of the value
+        if not import_header_allowed(name, value):
+            rules.refused_headers.setdefault(name, value)
+            continue
         target = rules.header_templates if _PLACEHOLDER_RE.search(value) else rules.headers
         target.setdefault(name, value)
     return rules
@@ -178,11 +191,18 @@ def program_from_import(
         # The platform's structured rules win over what was read from free text.
         rules.headers.update(platform_rules.headers)
         rules.header_templates.update(platform_rules.header_templates)
+        rules.refused_headers.update(platform_rules.refused_headers)
         rules.rate_limit = platform_rules.rate_limit or rules.rate_limit
     if rules.header_templates:
         notes.append(
             "Required header(s) need your value before scanning (add under required_headers): "
             + "; ".join(f"{k}: {v}" for k, v in rules.header_templates.items())
+        )
+    if rules.refused_headers:
+        notes.append(
+            "Header(s) found in the rules but not applied (only User-Agent and identification headers "
+            "are applied automatically; add by hand if the program really requires them): "
+            + "; ".join(f"{k}: {v}" for k, v in rules.refused_headers.items())
         )
     if rules.rate_limit:
         notes.append(f"Rate limit read from the brief: {rules.rate_limit:g} requests per second.")
@@ -317,8 +337,8 @@ def rules_from_intigriti(details: dict[str, Any]) -> tuple[ProgramRules, list[st
     for name, value in specs:
         if not name or not value:
             continue
-        problem = header_problem(name, value)
-        if problem:
+        if not import_header_allowed(name, value):
+            problem = header_problem(name, value) or "not an identification header, so not applied automatically"
             notes.append(f"Requested header not applied ({name}): {problem}. Read the rules of engagement.")
             continue
         if _PLACEHOLDER_RE.search(value):

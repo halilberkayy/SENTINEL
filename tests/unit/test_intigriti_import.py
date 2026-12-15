@@ -212,3 +212,27 @@ def test_program_files_refuse_routing_headers_too():
     for bad in ({"Host": "evil.example"}, {"Transfer-Encoding": "chunked"}, {"X-Ok": "a\nb"}):
         with pytest.raises(ProgramError):
             program_from_dict({**raw, "required_headers": bad})
+
+
+@pytest.mark.parametrize("name", ["X-Real-IP", "X-Original-Host", "X-HTTP-Method", "X-Custom-Thing", "True-Client-IP"])
+def test_imports_apply_identification_headers_only(name):
+    from sentinel_dast.core.scope_import import rules_from_text
+
+    rules, notes = rules_from_intigriti(_with(requirements={"requestHeader": f"{name}: 1"}))
+    assert rules.headers == {} and any(name in n for n in notes)
+    assert rules_from_text(f"Send {name}: 1 on every request").headers == {}
+
+
+@pytest.mark.parametrize("name", ["X-Bug-Bounty", "X-HackerOne-Research", "X-Intigriti-Username", "X-Bugcrowd-Ninja"])
+def test_identification_headers_are_applied(name):
+    rules, _ = rules_from_intigriti(_with(requirements={"requestHeader": f"{name}: halil"}))
+    assert rules.headers == {name: "halil"}
+
+
+def test_program_files_refuse_ip_spoofing_headers():
+    from sentinel_dast.core.programs import ProgramError, program_from_dict
+
+    raw = {"id": "acme", "name": "Acme", "scope": {"domains": ["acme.example"]}}
+    for bad in ("X-Real-IP", "True-Client-IP", "X-Original-Host", "X-Method-Override"):
+        with pytest.raises(ProgramError):
+            program_from_dict({**raw, "required_headers": {bad: "1"}})

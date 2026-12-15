@@ -411,10 +411,32 @@ _FORBIDDEN_HEADERS = {
     "authorization",
     "forwarded",
     "x-http-method-override",
-    "x-original-url",
     "x-rewrite-url",
+    "x-method-override",
+    "x-http-method",
+    "x-real-ip",
+    "x-client-ip",
+    "true-client-ip",
+    "cf-connecting-ip",
+    "x-host",
+    "x-original-host",
 }
-_FORBIDDEN_PREFIXES = ("proxy-", "x-forwarded-")
+_FORBIDDEN_PREFIXES = ("proxy-", "x-forwarded-", "x-original-")
+
+# Headers an import may apply without the operator: User-Agent and researcher
+# identification headers. Anything else a platform or a brief asks for goes into
+# the notes, because a denylist cannot know every header a proxy trusts.
+_IMPORT_HEADER_RE = re.compile(
+    r"^(?:user-agent|x-(?:[a-z0-9-]*-)?(?:bug-?bounty|hackerone|h1|intigriti|bugcrowd|yeswehack|ywh|"
+    r"researcher|hacker|pentest|security-research|program|engagement|test-?run|tester|scanner|audit)"
+    r"(?:-[a-z0-9-]+)?)$",
+    re.I,
+)
+
+
+def import_header_allowed(name: str, value: str) -> bool:
+    """True for a header an import may apply as is (identification only)."""
+    return not header_problem(name, value) and bool(_IMPORT_HEADER_RE.match(name))
 
 
 def header_problem(name: str, value: str) -> str:
