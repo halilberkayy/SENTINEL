@@ -84,13 +84,15 @@ def _free_port() -> int:
 
 
 class LabServer:
-    def __init__(self) -> None:
+    def __init__(self, host: str = "127.0.0.1") -> None:
+        """``host`` stays loopback unless a caller needs a container to reach the lab."""
         from benchmarks.lab_app import app
 
+        self.host = host
         self.port = _free_port()
-        self.base = f"http://127.0.0.1:{self.port}"
+        self.base = f"http://{host}:{self.port}"
         self.server = uvicorn.Server(
-            uvicorn.Config(app, host="127.0.0.1", port=self.port, log_level="warning", access_log=False)
+            uvicorn.Config(app, host=host, port=self.port, log_level="warning", access_log=False)
         )
         self.thread = threading.Thread(target=self.server.run, daemon=True)
 

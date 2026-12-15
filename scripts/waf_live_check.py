@@ -144,17 +144,28 @@ def _docker(*args: str, check: bool = False) -> subprocess.CompletedProcess[str]
     return subprocess.run([binary, *args], check=check, capture_output=True, text=True)  # noqa: S603
 
 
-def _run_pass(mode: str, lab_port: int, probes: list[Probe], rules: Path, image: str) -> dict:
+def _lab_host() -> str:
+    """Where the lab listens: loopback, or on Linux the docker bridge gateway."""
+    if not sys.platform.startswith("linux"):
+        return "127.0.0.1"
+    gateway = _docker("network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}").stdout.strip()
+    if not gateway or not gateway.startswith(("172.", "10.", "192.168.")):
+        raise RuntimeError(f"unexpected docker bridge gateway {gateway!r}")
+    return gateway
+
+
+def _run_pass(mode: str, lab_host: str, lab_port: int, probes: list[Probe], rules: Path, image: str) -> dict:
     port = _free_port()
     name = f"sentinel-waf-{mode}-{secrets.token_hex(3)}"
-    if sys.platform.startswith("linux"):
-        # Linux: share the host network, so the lab can stay bound to 127.0.0.1.
-        network = ["--network", "host", "-e", f"PORT={port}", "-e", f"SSL_PORT={_free_port()}"]
-        backend = f"http://127.0.0.1:{lab_port}"
-    else:
-        # Docker Desktop (macOS, Windows) forwards host.docker.internal to the host.
-        network = ["-p", f"127.0.0.1:{port}:8080"]
+    # The proxy is published on 127.0.0.1 only. On Linux the lab listens on the
+    # docker bridge gateway (reachable from containers on that bridge, not from
+    # the network); Docker Desktop forwards host.docker.internal to loopback.
+    network = ["-p", f"127.0.0.1:{port}:8080"]
+    if lab_host == "127.0.0.1":
         backend = f"http://host.docker.internal:{lab_port}"
+    else:
+        network += ["--add-host", f"lab.internal:{lab_host}"]
+        backend = f"http://lab.internal:{lab_port}"
     command = ["run", "-d", "--rm", "--name", name, *network, "-e", f"BACKEND={backend}", "-e", "SERVER_NAME=lab.local"]
     if mode == "sentinel":
         command += ["-e", "ANOMALY_INBOUND=100000", "-v", f"{rules}:{RULES_PATH}:ro"]
@@ -224,9 +235,9 @@ def main() -> int:
     bench = json.loads(args.bench_json.read_text(encoding="utf-8"))
     probes = _attack_probes(bench) + [Probe("benign", label, method, path) for label, method, path in BENIGN]
     modes = ["sentinel", "crs"] if args.mode == "both" else [args.mode]
-    with tempfile.TemporaryDirectory(prefix="sentinel-waf-") as tmp, LabServer() as lab:
+    with tempfile.TemporaryDirectory(prefix="sentinel-waf-") as tmp, LabServer(_lab_host()) as lab:
         rules = _rules_file(Path(tmp))
-        passes = [_run_pass(mode, lab.port, probes, rules, args.image) for mode in modes]
+        passes = [_run_pass(mode, lab.host, lab.port, probes, rules, args.image) for mode in modes]
 
     table = _markdown(passes)
     print(table)
