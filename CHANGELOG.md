@@ -25,12 +25,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Burp XML import refuses entity declarations and external entities at the parser**
   (pyexpat handlers), so neither entity expansion nor XXE applies.
 
+### Added (live verification round)
+
+- **Four more lab classes**: SSRF, XXE, NoSQL injection and CRLF injection, each with a
+  safe twin. Benchmark: 12/12 found, 0/12 false positives; purple loop 10/10 observable.
+- **Live WAF check** (`scripts/waf_live_check.py`): the generated rules run in ModSecurity
+  v3 with OWASP CRS. SENTINEL's rules block 11/11 proven attacks and pass 11 of 12
+  ordinary requests; stock CRS at PL1 blocks 7/11.
+- **Live SIEM check** (`scripts/siem_live_check.py`): export to Elasticsearch 9.5.7 and
+  read back, then every Sigma rule compiled by pySigma and run against the lab's raw
+  access log: 10/10 attacks matched, 1/11 ordinary requests flagged.
+- **Wazuh rules** (`deploy/wazuh/sentinel_rules.xml`, `scripts/wazuh_live_check.py`): one
+  rule per severity plus one for a new high or critical finding from sentinel-monitor;
+  8/8 cases as expected in `wazuh-logtest`. Monitor events carry `sentinel.monitor`.
+- **Recall on Juice Shop and DVWA** (`scripts/realapp_check.py`): 7/7 and 6/6 documented
+  weaknesses, up from 3/7 and 4/6 on the first run.
+- **Scheduling templates** for sentinel-monitor (`deploy/monitor/`): systemd service and
+  timer, crontab, Kubernetes CronJob, compose.
+- **External audit anchor** (`SENTINEL_AUDIT_ANCHOR`): each audit row's hash also goes to
+  an append-only file, so a chain rebuilt by someone who can write the database fails
+  verification.
+- **Bug bounty**: CIDR and dash ranges in scope and exclusions, enforced at connection
+  time; `rate_limit` per program; `import-scope --brief` and `--intigriti`.
+
+### Fixed (live verification round)
+
+- A payload was appended as a second copy of an existing parameter; Flask and Django
+  never saw it and Express answered 500. It now replaces the parameter.
+- Form requests dropped the submit button, so PHP forms that check for it ignored every
+  payload.
+- `exception_scanner` and `supply_chain_scanner` never read a response body.
+- ModSecurity refused to load the generated rules (`severity:'HIGH'`); XXE had no rule.
+- The CRLF Sigma rule missed upper-case `%0D` in Elasticsearch, whose wildcards are
+  case-sensitive on keyword fields.
+- NoSQLi missed boolean pairs that do not resemble the baseline; CRLF payloads were
+  double-encoded.
+
+### Security (live verification round)
+
+- Excluded IP ranges are checked against every resolved address when a connection opens,
+  every redirect hop waits on the rate limiter, and IPv4-mapped, 6to4 and Teredo forms
+  cannot slip past an IPv4 exclusion.
+- Program files and imports refuse routing, framing and identity headers.
+- Error bodies are read with a size cap and credential matches are masked in findings.
+
 ### Added (benchmark and integrations round)
 
 - **Detection benchmark** (`scripts/benchmark.py`, `benchmarks/lab_app.py`,
   `docs/BENCHMARK.md`). A loopback-only lab with a vulnerable and a safe twin for eight
-  classes; CI fails below 85% recall or on any false positive. Current run: 8/8 found,
-  0/8 false positives.
+  classes; CI fails below 85% recall or on any false positive.
 - **Purple Team loop** (`blueteam/purple_loop.py`, `sentinel-purple`,
   `POST /api/v1/blueteam/purple/evaluate`). Replays proven attacks against the access log
   and reports which ones the log analyzer, Sigma and ModSecurity rules catch. Sigma rules

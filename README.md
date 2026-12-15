@@ -17,7 +17,7 @@ A scope-locked web security platform split into two tiers: **SENTINEL Core** for
 | Area | What you get |
 |---|---|
 | Scanner | 63 modules, six profiles (`bounty`, `bounty_full`, `recon`, `injection`, `api`, `config`), auto mode in the dashboard that chains follow-up modules from what discovery finds, crawling of same-host links and forms |
-| Proof | 206 payload vectors, 188 of them with an automatic oracle (reflection, boolean pair, time delay, column count, OOB, field echo); a detection benchmark lab in CI (8/8 found, 0 false positives, see `docs/BENCHMARK.md`) |
+| Proof | 206 payload vectors, 188 of them with an automatic oracle (reflection, boolean pair, time delay, column count, OOB, field echo); a detection benchmark lab in CI (12/12 found, 0/12 false positives) plus OWASP Juice Shop 7/7 and DVWA 6/6 documented weaknesses, see `docs/BENCHMARK.md` |
 | Scope | Target-host lock, `--scope` for extra domains, bug bounty program files with exclusions, redirect checks on every hop |
 | Playbooks | 9 multi-stage scenarios (4 Core, 5 Licensed) with false-positive review and an evidence record |
 | Blue Team | Hardening grader, Python AST taint SAST, IaC checks, access log analysis, CISA KEV matching, validated Sigma/ModSecurity/Nginx rules, Purple Team loop (`sentinel-purple`), SIEM export (Splunk HEC, Elasticsearch, JSONL for Wazuh), scheduled diff scans (`sentinel-monitor`), SQLite history with a hash-chained audit log, SHA-256 evidence vault, incident tracker |
@@ -131,7 +131,9 @@ sentinel-program scan optus -p injection --out-file reports/optus.json
 ```
 
 Import the scope instead of typing it (HackerOne API with `HACKERONE_API_USERNAME` /
-`HACKERONE_API_TOKEN`, a HackerOne scope CSV, or a text list for other platforms), then
+`HACKERONE_API_TOKEN`, Intigriti Researcher API with `INTIGRITI_API_TOKEN`, a HackerOne
+scope CSV, or a text list for other platforms; `--brief` reads the rate limit and
+attribution headers from the program's rules), then
 turn a scan into report drafts. Drafts skip findings that are out of scope, tentative or
 already in the program's ledger, which is how you avoid reporting your own duplicate:
 
@@ -144,8 +146,11 @@ sentinel-program ledger acme
 
 `program scan` refuses an out-of-scope target before sending a request and installs the
 program as a filter on the HTTP client, so excluded hosts receive no traffic even when a
-wildcard covers them or a redirect points there. Findings whose evidence URL falls outside
-the program are dropped as well, and the summary says how many.
+wildcard covers them or a redirect points there. Excluded IP and CIDR ranges are checked
+again against every resolved address when a connection opens, and a program's
+`rate_limit` caps every attempt and redirect hop. Findings whose evidence URL falls
+outside the program are dropped as well, and the summary says how many. Details:
+`docs/BUG_BOUNTY.md`.
 
 Bounty classes covered beyond the injection engines:
 
@@ -166,16 +171,22 @@ Profiles: `bounty` (10 modules), `bounty_full` (15), `recon` (9), `injection` (1
 
 - `sentinel-purple --scan scan.json --log access.log` replays the attacks a scan proved
   against your access log and reports which ones the log analyzer, Sigma and ModSecurity
-  rules caught.
+  rules caught. The generated rules are also checked in the real engines in CI:
+  ModSecurity v3 with OWASP CRS, Elasticsearch with pySigma-compiled Sigma queries, and
+  `wazuh-logtest` (`docs/BENCHMARK.md`).
 - Every finding goes to the SIEM sinks you configure: `SENTINEL_SPLUNK_HEC_URL` +
   `SENTINEL_SPLUNK_HEC_TOKEN`, `SENTINEL_ELASTIC_URL` + `SENTINEL_ELASTIC_API_KEY`, or
   `SENTINEL_SIEM_JSONL` (a 0600 file for a Wazuh agent, Filebeat or Vector). Events use
-  Elastic Common Schema field names.
+  Elastic Common Schema field names. `deploy/wazuh/sentinel_rules.xml` turns them into
+  Wazuh alerts by severity.
 - `sentinel-monitor -u https://app.example.com --every 6h` scans on a schedule and alerts
-  only on findings that are new since the last run. The first run records a baseline.
+  only on findings that are new since the last run. The first run records a baseline, and
+  SIEM events say which findings are new. `deploy/monitor/` has systemd, cron, Kubernetes
+  and compose templates.
 - `SENTINEL_SCAN_STORE=sqlite` keeps scan history in SQLite with an append-only audit log
   whose rows chain SHA-256 hashes; `GET /api/audit` shows the log and whether the chain
-  still verifies.
+  still verifies. With `SENTINEL_AUDIT_ANCHOR` pointing at an append-only file on another
+  host or volume, a chain someone rebuilt after editing the database fails verification.
 
 ## Autonomous corporate playbooks
 

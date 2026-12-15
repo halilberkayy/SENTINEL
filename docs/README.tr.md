@@ -13,7 +13,7 @@ Kapsamı kilitli bir web güvenlik platformu. İki katmanı var: pasif denetim v
 | Alan | İçerik |
 |---|---|
 | Tarayıcı | 63 modül, altı profil (`bounty`, `bounty_full`, `recon`, `injection`, `api`, `config`), keşif sonuçlarından takip modüllerini zincirleyen dashboard otomatik modu, aynı hosttaki link ve formların taranması |
-| Kanıt | 206 payload vektörü, 188'i otomatik doğrulamalı (yansıma, boolean çifti, zaman gecikmesi, kolon sayısı, OOB, alan yankısı); CI'da çalışan bir tespit benchmark lab'ı (8/8 bulundu, 0 yanlış pozitif, bkz. `docs/BENCHMARK.md`) |
+| Kanıt | 206 payload vektörü, 188'i otomatik doğrulamalı (yansıma, boolean çifti, zaman gecikmesi, kolon sayısı, OOB, alan yankısı); CI'da çalışan bir tespit benchmark lab'ı (12/12 bulundu, 0/12 yanlış pozitif); OWASP Juice Shop'ta 7/7 ve DVWA'da 6/6 belgelenmiş zafiyet, bkz. `docs/BENCHMARK.md` |
 | Kapsam | Hedef host kilidi, ek alan adları için `--scope`, hariç tutmalı bug bounty program dosyaları, her yönlendirme adımında kapsam kontrolü |
 | Playbook | 9 aşamalı senaryo (4 Core, 5 Licensed), yanlış pozitif elemesi ve kanıt kaydıyla |
 | Blue Team | Hardening puanlayıcı, Python AST taint SAST, IaC denetimi, erişim logu analizi, CISA KEV eşleştirme, doğrulanmış Sigma/ModSecurity/Nginx kuralları, Purple Team döngüsü (`sentinel-purple`), SIEM'e gönderim (Splunk HEC, Elasticsearch, Wazuh için JSONL), zamanlanmış fark taraması (`sentinel-monitor`), hash zincirli denetim kaydıyla SQLite geçmişi, SHA-256 kanıt kasası, olay takibi |
@@ -101,8 +101,9 @@ sentinel-program scan optus -p injection --out-file reports/optus.json
 ```
 
 Kapsam elle yazılmak yerine içe aktarılabilir (HackerOne API için
-`HACKERONE_API_USERNAME` / `HACKERONE_API_TOKEN`, HackerOne kapsam CSV'si ya da diğer
-platformlar için düz metin listesi). Sonra tarama rapor taslaklarına çevrilir. Kapsam
+`HACKERONE_API_USERNAME` / `HACKERONE_API_TOKEN`, `INTIGRITI_API_TOKEN` ile Intigriti
+Researcher API, HackerOne kapsam CSV'si ya da diğer platformlar için düz metin listesi;
+`--brief` programın kurallarından hız sınırını ve tanıtım başlıklarını okur). Sonra tarama rapor taslaklarına çevrilir. Kapsam
 dışı, kesin olmayan (`tentative`) ya da programın defterinde zaten bulunan bulgular için
 taslak yazılmaz; kendi raporunun tekrarını göndermenin önüne böyle geçilir:
 
@@ -113,23 +114,29 @@ sentinel-program mark acme <draft-id> --status submitted --link <report-url>
 sentinel-program ledger acme
 ```
 
-`program scan` kapsam dışı hedefi ilk istekten önce reddeder ve programı HTTP istemcisine filtre olarak kurar. Hariç tutulan hostlar, bir wildcard onları kapsasa ya da bir yönlendirme oraya gitse bile hiç istek almaz. Kanıt URL'si program dışında kalan bulgular da rapordan çıkarılır ve kaç tane olduğu özetlenir.
+`program scan` kapsam dışı hedefi ilk istekten önce reddeder ve programı HTTP istemcisine filtre olarak kurar. Hariç tutulan hostlar, bir wildcard onları kapsasa ya da bir yönlendirme oraya gitse bile hiç istek almaz. Hariç tutulan IP ve CIDR aralıkları, bağlantı açılırken çözümlenen her adrese karşı yeniden kontrol edilir; programın `rate_limit` değeri her denemeyi ve yönlendirme adımını sınırlar. Ayrıntılar `docs/BUG_BOUNTY.md` içinde. Kanıt URL'si program dışında kalan bulgular da rapordan çıkarılır ve kaç tane olduğu özetlenir.
 
 ## Blue Team entegrasyonları
 
 - `sentinel-purple --scan scan.json --log access.log`, taramanın kanıtladığı saldırıları
   erişim loguna karşı oynatır ve log analizcisinin, Sigma ve ModSecurity kurallarının
-  hangilerini yakaladığını raporlar.
+  hangilerini yakaladığını raporlar. Üretilen kurallar CI'da gerçek motorlarda da sınanır:
+  OWASP CRS ile ModSecurity v3, pySigma ile derlenmiş Sigma sorgularıyla Elasticsearch ve
+  `wazuh-logtest` (`docs/BENCHMARK.md`).
 - Her bulgu yapılandırılan SIEM'e gider: `SENTINEL_SPLUNK_HEC_URL` +
   `SENTINEL_SPLUNK_HEC_TOKEN`, `SENTINEL_ELASTIC_URL` + `SENTINEL_ELASTIC_API_KEY` ya da
   `SENTINEL_SIEM_JSONL` (Wazuh agent'ı, Filebeat ya da Vector için 0600 izinli dosya).
-  Olaylar Elastic Common Schema alan adlarını kullanır.
+  Olaylar Elastic Common Schema alan adlarını kullanır. `deploy/wazuh/sentinel_rules.xml`
+  bunları önem derecesine göre Wazuh uyarısına çevirir.
 - `sentinel-monitor -u https://app.example.com --every 6h` taramayı zamanlar ve yalnızca
   bir önceki çalıştırmadan bu yana yeni çıkan bulgular için uyarı verir. İlk çalıştırma
-  taban çizgisini kaydeder.
+  taban çizgisini kaydeder; SIEM olayları hangi bulgunun yeni olduğunu belirtir.
+  `deploy/monitor/` altında systemd, cron, Kubernetes ve compose şablonları var.
 - `SENTINEL_SCAN_STORE=sqlite` tarama geçmişini SQLite'ta tutar. Yalnızca eklenebilen
   denetim kaydının satırları SHA-256 ile zincirlenir; `GET /api/audit` kaydı ve zincirin
-  hâlâ doğrulanıp doğrulanmadığını gösterir.
+  hâlâ doğrulanıp doğrulanmadığını gösterir. `SENTINEL_AUDIT_ANCHOR` başka bir makinede ya
+  da birimde yalnızca eklenebilen bir dosyayı gösterirse, veritabanını düzenleyip zinciri
+  baştan kuran birinin zinciri doğrulamadan geçemez.
 
 ## Otonom playbook'lar
 
