@@ -1,0 +1,44 @@
+# One scheduled scan of an authorized target. The instance name is a profile
+# file: /etc/sentinel/monitor/<instance>.env (see sentinel-monitor.env.example).
+#
+#   sudo systemctl enable --now sentinel-monitor@shop.timer
+#   journalctl -u sentinel-monitor@shop.service
+[Unit]
+Description=SENTINEL scheduled scan (%i)
+Documentation=https://github.com/halilberkayy/SENTINEL/blob/main/deploy/monitor/README.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=sentinel
+Group=sentinel
+EnvironmentFile=/etc/sentinel/monitor/%i.env
+# The license and SIEM credentials stay in the env file (mode 0600), never on
+# the command line, where `ps` would show them.
+ExecStart=/opt/sentinel/venv/bin/sentinel-monitor \
+    --url ${SENTINEL_MONITOR_URL} \
+    --profile ${SENTINEL_MONITOR_PROFILE} \
+    --min-severity ${SENTINEL_MONITOR_MIN_SEVERITY} \
+    --state-dir /var/lib/sentinel/monitor/%i \
+    --json
+StateDirectory=sentinel/monitor/%i
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=2h
+
+# Hardening: the scan needs the network and its own state directory, nothing else.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictNamespaces=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native

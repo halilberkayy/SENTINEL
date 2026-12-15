@@ -111,3 +111,99 @@ def test_env_selects_sqlite_and_audit_endpoint(tmp_path, monkeypatch):
     assert body["chain"]["ok"] is True
     assert body["entries"][0]["action"] == "scan.deleted" and body["entries"][0]["actor"].startswith("dashboard@")
     store.close()
+
+
+# ── External anchor ────────────────────────────────────────────────────
+from sentinel_dast.core.sqlite_store import GENESIS_HASH, _row_hash  # noqa: E402
+
+
+@pytest.fixture
+def anchored(tmp_path, monkeypatch):
+    anchor = tmp_path / "elsewhere" / "audit.anchor"
+    anchor.parent.mkdir()
+    monkeypatch.setenv("SENTINEL_AUDIT_ANCHOR", str(anchor))
+    db = SQLiteScanStore(tmp_path / "data" / "sentinel.db")
+    yield db, anchor
+    db.close()
+
+
+def _rebuild_chain(path, drop_seq):
+    """What an attacker with write access to the database can do: delete a row
+    and recompute every hash so the chain verifies again."""
+    con = sqlite3.connect(path)
+    con.execute("DELETE FROM audit_log WHERE seq = ?", (drop_seq,))
+    prev = GENESIS_HASH
+    for seq, at, actor, action, subject, detail in con.execute(
+        "SELECT seq, at, actor, action, subject, detail FROM audit_log ORDER BY seq"
+    ).fetchall():
+        digest = _row_hash(prev, at, actor, action, subject, detail)
+        con.execute("UPDATE audit_log SET prev_hash = ?, hash = ? WHERE seq = ?", (prev, digest, seq))
+        prev = digest
+    con.commit()
+    con.close()
+
+
+def test_every_committed_row_is_anchored(anchored):
+    store, anchor = anchored
+    store.save_scan("a", {"target": "https://a.example"})
+    store.record_audit("scan.started", "b")
+    store.delete_scan("a")
+    lines = [json.loads(line) for line in anchor.read_text().splitlines()]
+    assert [line["seq"] for line in lines] == [1, 2, 3]
+    assert lines[-1]["hash"] == store.get_audit_log(1)[0]["hash"]
+    assert stat.S_IMODE(os.stat(anchor).st_mode) == 0o600 or sys.platform == "win32"
+    report = store.verify_audit_chain()
+    assert report["ok"] and report["anchor"] == {
+        "path": str(anchor),
+        "ok": True,
+        "checked": 3,
+        "mismatch_at": None,
+        "unreadable_lines": 0,
+    }
+
+
+def test_a_rebuilt_chain_passes_alone_but_not_against_the_anchor(anchored, tmp_path):
+    store, _ = anchored
+    for name in ("a", "b", "c"):
+        store.save_scan(name, {"target": f"https://{name}.example"})
+    store.delete_scan("b")  # the row someone wants gone is seq 4
+    store.save_scan("d", {"target": "https://d.example"})
+    _rebuild_chain(store.path, drop_seq=4)
+
+    report = store.verify_audit_chain()
+    assert report["broken_at"] is None, "the rebuilt chain is internally consistent"
+    assert not report["ok"] and report["anchor"]["mismatch_at"] == 4
+
+
+def test_a_truncated_log_is_caught_by_the_anchor(anchored):
+    store, _ = anchored
+    for name in ("a", "b", "c"):
+        store.save_scan(name, {"target": f"https://{name}.example"})
+    con = sqlite3.connect(store.path)
+    con.execute("DELETE FROM audit_log WHERE seq = 3")
+    con.commit()
+    con.close()
+    report = store.verify_audit_chain()
+    assert report["broken_at"] is None and report["anchor"]["mismatch_at"] == 3 and not report["ok"]
+
+
+def test_a_removed_anchor_file_is_reported(anchored):
+    store, anchor = anchored
+    store.save_scan("a", {"target": "https://a.example"})
+    anchor.unlink()
+    report = store.verify_audit_chain()
+    assert not report["ok"] and report["anchor"]["missing"]
+
+
+def test_an_unwritable_anchor_never_loses_the_row(tmp_path, monkeypatch):
+    monkeypatch.setenv("SENTINEL_AUDIT_ANCHOR", str(tmp_path / "no-such-dir" / "audit.anchor"))
+    store = SQLiteScanStore(tmp_path / "data" / "sentinel.db")
+    store.save_scan("a", {"target": "https://a.example"})
+    assert store.get_scan("a") is not None and store.get_audit_log(1)[0]["action"]
+    assert not store.verify_audit_chain()["ok"]
+    store.close()
+
+
+def test_no_anchor_configured_keeps_the_old_report(store):
+    store.save_scan("a", {"target": "https://a.example"})
+    assert store.verify_audit_chain() == {"ok": True, "rows": 1, "broken_at": None}

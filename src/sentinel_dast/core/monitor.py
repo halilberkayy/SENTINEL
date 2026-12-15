@@ -24,7 +24,7 @@ from typing import Any
 from sentinel_dast.utils.private_files import ensure_private_dir, write_private_text
 
 from .alerting import Alert, _as_vuln_dicts, dispatch_alerts
-from .scan_diff import diff_scans
+from .scan_diff import _fingerprint, diff_scans
 from .siem import export_findings
 
 SEVERITY_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
@@ -88,10 +88,12 @@ async def run_cycle(
             previous = None
 
     outcome: dict[str, Any] = {"scan_id": scan_id, "url": url, "baseline": str(path)}
+    new_ids: set[str] | None = None
     if previous is None:
         outcome.update({"first_run": True, "new": [], "resolved": [], "alerts": 0})
     else:
         diff = diff_scans(previous, current)
+        new_ids = {_fingerprint(f) for f in diff["new_findings"]}
         new = [
             f for f in diff["new_findings"] if SEVERITY_RANK.get(str(f.get("severity", "info")).lower(), 0) >= threshold
         ]
@@ -121,6 +123,6 @@ async def run_cycle(
             outcome["dispatch"] = await dispatch_alerts(alerts, scan_id=scan_id)
 
     if send:
-        outcome["siem"] = await export_findings(current["results"], url, scan_id=scan_id)
+        outcome["siem"] = await export_findings(current["results"], url, scan_id=scan_id, new_ids=new_ids)
     write_private_text(path, json.dumps(current, indent=2, default=str))
     return outcome

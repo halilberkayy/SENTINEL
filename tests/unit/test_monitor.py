@@ -118,3 +118,20 @@ def test_cli_rejects_short_interval():
 
     outcome = CliRunner().invoke(main, ["--url", URL, "--every", "1m"])
     assert outcome.exit_code == 2 and "at least 5m" in outcome.output
+
+
+async def test_siem_events_mark_what_is_new_since_the_last_run(tmp_path, sent, monkeypatch):
+    sink = tmp_path / "findings.jsonl"
+    monkeypatch.setenv("SENTINEL_SIEM_JSONL", str(sink))
+    scan = _scans([XSS], [XSS, SQLI])
+    await run_cycle(scan, URL, tmp_path / "state")
+    first = [json.loads(line) for line in sink.read_text().splitlines()]
+    assert "monitor" not in first[0]["sentinel"], "a first run has nothing to compare with"
+
+    sink.write_text("")
+    await run_cycle(scan, URL, tmp_path / "state")
+    marks = {
+        e["vulnerability"]["description"]: e["sentinel"]["monitor"]
+        for e in map(json.loads, sink.read_text().splitlines())
+    }
+    assert marks == {"Reflected XSS in q": "seen", "SQL injection in id": "new"}

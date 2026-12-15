@@ -44,8 +44,14 @@ REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=20)
 MAX_EVENTS = 5000
 
 
-def build_events(results: Any, target: str, scan_id: str | None = None) -> list[dict[str, Any]]:
-    """One event per finding, from ScanResult objects or their dict form."""
+def build_events(
+    results: Any, target: str, scan_id: str | None = None, new_ids: set[str] | None = None
+) -> list[dict[str, Any]]:
+    """One event per finding, from ScanResult objects or their dict form.
+
+    ``new_ids`` (vulnerability ids new since the last scheduled scan) marks each
+    event ``sentinel.monitor: new`` or ``seen``; without it the field is left out.
+    """
     stamp = datetime.now(timezone.utc).isoformat()
     events: list[dict[str, Any]] = []
     for result in results or []:
@@ -55,6 +61,7 @@ def build_events(results: Any, target: str, scan_id: str | None = None) -> list[
             raw_evidence = vuln.get("evidence")
             evidence: dict[str, Any] = raw_evidence if isinstance(raw_evidence, dict) else {}
             location = str(evidence.get("url") or evidence.get("matched_at") or target)
+            finding_id = _fingerprint({**vuln, "module": module})
             events.append(
                 {
                     "@timestamp": stamp,
@@ -68,7 +75,7 @@ def build_events(results: Any, target: str, scan_id: str | None = None) -> list[
                         "severity": SEVERITY_NUMBER.get(severity, 0),
                     },
                     "vulnerability": {
-                        "id": _fingerprint({**vuln, "module": module}),
+                        "id": finding_id,
                         "category": [str(vuln.get("type") or "unknown")],
                         "description": str(vuln.get("title") or ""),
                         "severity": severity,
@@ -86,6 +93,8 @@ def build_events(results: Any, target: str, scan_id: str | None = None) -> list[
                     },
                 }
             )
+            if new_ids is not None:
+                events[-1]["sentinel"]["monitor"] = "new" if finding_id in new_ids else "seen"
             if len(events) >= MAX_EVENTS:
                 return events
     return events
@@ -158,11 +167,15 @@ def write_jsonl(events: list[dict[str, Any]], path: str | Path) -> str:
 
 
 async def export_findings(
-    results: Any, target: str, scan_id: str | None = None, env: Mapping[str, str] | None = None
+    results: Any,
+    target: str,
+    scan_id: str | None = None,
+    env: Mapping[str, str] | None = None,
+    new_ids: set[str] | None = None,
 ) -> dict[str, str]:
     """Send findings to every configured sink. Returns a status per sink; never raises."""
     env = os.environ if env is None else env
-    events = build_events(results, target, scan_id)
+    events = build_events(results, target, scan_id, new_ids)
     if not events:
         return {}
     verify_tls = env.get("SENTINEL_SIEM_VERIFY_TLS", "true").lower() not in {"0", "false", "no"}

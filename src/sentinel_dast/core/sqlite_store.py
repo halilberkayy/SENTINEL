@@ -10,8 +10,15 @@ append-only audit log:
 ``hash`` is SHA-256 over the previous row's hash and this row's fields, so
 editing or deleting a past row breaks the chain and ``verify_audit_chain``
 reports the first broken sequence number. The chain shows tampering; it does
-not prevent it (anyone who can write the file can rebuild the chain), so ship
-the log to a SIEM as well when that matters.
+not prevent it: anyone who can write the file can rebuild the whole chain.
+
+``SENTINEL_AUDIT_ANCHOR`` closes that gap. When set, every committed row also
+appends ``{"seq", "hash", "at"}`` to that file, and ``verify_audit_chain``
+checks each anchored hash against the database. A rebuilt chain changes the
+hashes, so it no longer matches the anchors, and a cut-off chain is missing
+anchored rows. The anchor only helps if it lives where the database's writer
+cannot rewrite it: another host's mount, a file with ``chattr +a``, or a path a
+log shipper forwards to a SIEM or to object storage with retention lock.
 
 The database file is created 0600 in a directory created 0700. A legacy
 ``scans.json`` next to it is imported once, into a database with no history yet.
@@ -59,6 +66,24 @@ def _row_hash(prev_hash: str, at: str, actor: str, action: str, subject: str, de
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
+ANCHOR_ENV = "SENTINEL_AUDIT_ANCHOR"
+
+
+def _read_anchors(path: Path) -> tuple[list[tuple[int, str]], int]:
+    """Anchored (seq, hash) pairs and the count of lines that did not parse."""
+    anchors: list[tuple[int, str]] = []
+    unreadable = 0
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            entry = json.loads(line)
+            anchors.append((int(entry["seq"]), str(entry["hash"])))
+        except (ValueError, KeyError, TypeError):
+            unreadable += 1
+    return anchors, unreadable
+
+
 class SQLiteScanStore:
     """Scan history in SQLite, with every mutation in a tamper-evident audit log."""
 
@@ -68,6 +93,8 @@ class SQLiteScanStore:
         ensure_private_dir(self.path.parent)
         if not self.path.exists():
             os.close(os.open(self.path, os.O_WRONLY | os.O_CREAT, PRIVATE_FILE_MODE))
+        anchor = os.getenv(ANCHOR_ENV, "").strip()
+        self._anchor: Path | None = Path(anchor) if anchor else None
         self._lock = threading.Lock()
         self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self._db.executescript(_SCHEMA)
@@ -93,6 +120,7 @@ class SQLiteScanStore:
                     {"target": data.get("target") or data.get("url"), "status": data.get("status")},
                 )
                 self._db.execute("COMMIT")
+                self._write_anchor()
             except Exception:
                 self._db.execute("ROLLBACK")
                 raise
@@ -117,6 +145,7 @@ class SQLiteScanStore:
                 if deleted:
                     self._append_audit(actor, "scan.deleted", scan_id, {})
                 self._db.execute("COMMIT")
+                self._write_anchor()
             except Exception:
                 self._db.execute("ROLLBACK")
                 raise
@@ -129,6 +158,7 @@ class SQLiteScanStore:
                 count = self._db.execute("DELETE FROM scans").rowcount
                 self._append_audit(actor, "scan.cleared", "*", {"deleted": count})
                 self._db.execute("COMMIT")
+                self._write_anchor()
             except Exception:
                 self._db.execute("ROLLBACK")
                 raise
@@ -143,6 +173,7 @@ class SQLiteScanStore:
             try:
                 self._append_audit(actor, action, subject, detail or {})
                 self._db.execute("COMMIT")
+                self._write_anchor()
             except Exception:
                 self._db.execute("ROLLBACK")
                 raise
@@ -167,23 +198,71 @@ class SQLiteScanStore:
         ]
 
     def verify_audit_chain(self) -> dict[str, Any]:
-        """Recompute the chain. ``ok`` False names the first row whose hash or link does not match."""
+        """Recompute the chain, then compare it with the external anchor if one is set.
+
+        ``ok`` False names the first row whose hash or link does not match
+        (``broken_at``) or, with an anchor, the first anchored row that the
+        database no longer holds with the same hash (``anchor.mismatch_at``).
+        """
         with self._lock:
             rows = self._db.execute(
                 "SELECT seq, at, actor, action, subject, detail, prev_hash, hash FROM audit_log ORDER BY seq"
             ).fetchall()
+        result: dict[str, Any] = {"ok": True, "rows": len(rows), "broken_at": None}
         expected_prev = GENESIS_HASH
         for seq, at, actor, action, subject, detail, prev_hash, stored in rows:
             if prev_hash != expected_prev or _row_hash(prev_hash, at, actor, action, subject, detail) != stored:
-                return {"ok": False, "rows": len(rows), "broken_at": seq}
+                result.update(ok=False, broken_at=seq)
+                break
             expected_prev = stored
-        return {"ok": True, "rows": len(rows), "broken_at": None}
+        if self._anchor is not None:
+            result["anchor"] = self._check_anchor({seq: stored for seq, *_, stored in rows})
+            result["ok"] = result["ok"] and result["anchor"]["ok"]
+        return result
 
     def close(self) -> None:
         with self._lock:
             self._db.close()
 
     # ── Internals ──────────────────────────────────────────────────────
+    def _check_anchor(self, held: dict[int, str]) -> dict[str, Any]:
+        assert self._anchor is not None
+        report: dict[str, Any] = {"path": str(self._anchor), "ok": True, "checked": 0, "mismatch_at": None}
+        if not self._anchor.is_file():
+            # Rows exist but nothing was ever anchored: the anchor was removed or never written.
+            report.update(ok=not held, missing=True)
+            return report
+        try:
+            anchors, unreadable = _read_anchors(self._anchor)
+        except OSError as exc:
+            report.update(ok=False, error=type(exc).__name__)
+            return report
+        report["checked"] = len(anchors)
+        report["unreadable_lines"] = unreadable
+        for seq, anchored in sorted(anchors):
+            if held.get(seq) != anchored:
+                report.update(ok=False, mismatch_at=seq)
+                break
+        return report
+
+    def _write_anchor(self) -> None:
+        """Append the head row to the anchor file. Called after COMMIT, lock held."""
+        if self._anchor is None:
+            return
+        try:
+            row = self._db.execute("SELECT seq, hash, at FROM audit_log ORDER BY seq DESC LIMIT 1").fetchone()
+            if row is None:
+                return
+            line = json.dumps({"seq": row[0], "hash": row[1], "at": row[2]}, separators=(",", ":")) + "\n"
+            fd = os.open(self._anchor, os.O_WRONLY | os.O_APPEND | os.O_CREAT, PRIVATE_FILE_MODE)
+            try:
+                os.write(fd, line.encode("utf-8"))
+            finally:
+                os.close(fd)
+        except Exception:  # noqa: BLE001 - never undo a committed row over its anchor
+            # The row is committed; a missing anchor shows up in verify_audit_chain.
+            logger.exception("could not write the audit anchor to %s", self._anchor)
+
     def _append_audit(self, actor: str, action: str, subject: str, detail: dict[str, Any]) -> None:
         """Caller holds the lock and an open transaction."""
         row = self._db.execute("SELECT hash FROM audit_log ORDER BY seq DESC LIMIT 1").fetchone()
@@ -228,4 +307,5 @@ class SQLiteScanStore:
                     )
             self._append_audit("system", "store.imported", str(legacy), {"scans": len(raw)})
             self._db.execute("COMMIT")
+            self._write_anchor()
         logger.info("Imported %d scan(s) from %s into %s", len(raw), legacy, self.path)

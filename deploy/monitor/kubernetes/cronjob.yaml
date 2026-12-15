@@ -1,0 +1,71 @@
+# sentinel-monitor as a Kubernetes CronJob. The baseline must survive between
+# runs, so the state directory is a PersistentVolumeClaim; secrets come from a
+# Secret (kubectl create secret generic sentinel-monitor --from-literal=...).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sentinel-monitor-state
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sentinel-monitor
+spec:
+  schedule: "17 */6 * * *"
+  concurrencyPolicy: Forbid          # a slow scan never overlaps the next
+  startingDeadlineSeconds: 900
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0                # a failed scan waits for the next slot, it does not retry against the target
+      activeDeadlineSeconds: 7200
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1001
+            runAsGroup: 1001
+            fsGroup: 1001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: monitor
+              image: registry.example.com/sentinel:6.1.0   # build from the repo Dockerfile, push to your registry, pin the digest
+              command: ["python", "-m", "sentinel_dast.cli.monitor_cli"]
+              args:
+                - --url=https://staging.example.com
+                - --profile=config
+                - --min-severity=medium
+                - --state-dir=/state
+                - --json
+              envFrom:
+                - secretRef:
+                    name: sentinel-monitor      # SENTINEL_LICENSE_KEY, SENTINEL_ALERT_WEBHOOK, SIEM settings
+                    optional: true
+              volumeMounts:
+                - name: state
+                  mountPath: /state
+                - name: tmp
+                  mountPath: /tmp
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests: {cpu: 100m, memory: 256Mi}
+                limits: {cpu: "1", memory: 1Gi}
+          volumes:
+            - name: state
+              persistentVolumeClaim:
+                claimName: sentinel-monitor-state
+            - name: tmp
+              emptyDir: {}
