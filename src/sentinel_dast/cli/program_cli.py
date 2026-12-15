@@ -327,6 +327,12 @@ __all__ = ["program_cli"]
 )
 @click.option("--handle", default=None, help="HackerOne program handle: fetch the scope from the Hacker API.")
 @click.option(
+    "--intigriti",
+    "intigriti_program",
+    default=None,
+    help="Intigriti program handle or id: fetch the scope from the Researcher API (INTIGRITI_API_TOKEN).",
+)
+@click.option(
     "--file",
     "scope_file",
     type=click.Path(dir_okay=False, exists=True),
@@ -350,6 +356,7 @@ def program_import_scope(
     name: str | None,
     platform: str,
     handle: str | None,
+    intigriti_program: str | None,
     scope_file: str | None,
     program_url: str,
     force: bool,
@@ -358,7 +365,8 @@ def program_import_scope(
 ) -> None:
     """Create a program from the platform's scope instead of typing it in.
 
-    The HackerOne API reads HACKERONE_API_USERNAME and HACKERONE_API_TOKEN from the environment.
+    The HackerOne API reads HACKERONE_API_USERNAME and HACKERONE_API_TOKEN from the environment;
+    the Intigriti Researcher API reads INTIGRITI_API_TOKEN.
     """
     import os
 
@@ -366,14 +374,19 @@ def program_import_scope(
         ScopeImportError,
         assets_from_hackerone_csv,
         assets_from_hackerone_json,
+        assets_from_intigriti,
         assets_from_text,
         fetch_hackerone_scope,
+        fetch_intigriti_program,
         program_from_import,
+        rules_from_intigriti,
     )
 
     rules_text = ""
-    if bool(handle) == bool(scope_file):
-        raise click.UsageError("Give exactly one of --handle or --file.")
+    platform_rules = None
+    extra_notes: list[str] = []
+    if sum(bool(x) for x in (handle, intigriti_program, scope_file)) != 1:
+        raise click.UsageError("Give exactly one of --handle, --intigriti or --file.")
     store = ProgramStore()
     if store.path_for(program_id).exists() and not force:
         raise click.UsageError(f"Program '{program_id}' exists; pass --force to overwrite it.")
@@ -390,6 +403,22 @@ def program_import_scope(
             sys.exit(1)
         assets = assets_from_hackerone_json(pages)
         program_url = program_url or f"https://hackerone.com/{handle}"
+    elif intigriti_program:
+        token = os.getenv("INTIGRITI_API_TOKEN")
+        if not token:
+            raise click.UsageError(
+                "Set INTIGRITI_API_TOKEN (a Researcher API personal access token) to use --intigriti."
+            )
+        try:
+            details = asyncio.run(fetch_intigriti_program(intigriti_program, token))
+        except (PermissionError, LookupError, RuntimeError) as exc:
+            console.print(f"[red]{exc}[/red]")
+            sys.exit(1)
+        assets = assets_from_intigriti(details)
+        platform_rules, extra_notes = rules_from_intigriti(details)
+        platform = "intigriti"
+        name = name or str(details.get("name") or "") or None
+        program_url = program_url or str((details.get("webLinks") or {}).get("detail") or "")
     else:
         with open(str(scope_file), encoding="utf-8") as handle_file:
             text = handle_file.read()
@@ -412,6 +441,8 @@ def program_import_scope(
             url=program_url,
             allow_unrepresented_exclusions=allow_unrepresented_exclusions,
             rules_text=rules_text,
+            platform_rules=platform_rules,
+            extra_notes=extra_notes,
         )
     except (ProgramError, ScopeImportError) as exc:
         console.print(f"[red]Imported scope is not usable: {exc}[/red]")

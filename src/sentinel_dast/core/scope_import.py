@@ -8,8 +8,15 @@ Sources:
   (max 100) and ``links.next``; the endpoint is limited to 50 requests a minute.
 * A HackerOne scope CSV download (columns ``identifier`` or ``asset_identifier``,
   ``asset_type``, ``eligible_for_submission``).
-* A plain text list, for platforms without a researcher API (Bugcrowd,
-  Intigriti, YesWeHack): one target per line, ``-`` or ``!`` in front of an
+* Intigriti Researcher API (V1, beta): ``GET /external/researcher/v1/programs``
+  and ``/programs/{id}`` with a Bearer personal access token
+  (INTIGRITI_API_TOKEN). Shapes follow Intigriti's own scope importer
+  (github.com/intigriti/iqs): ``domains.content[]`` with ``type.value``,
+  ``endpoint`` and ``tier.value`` (an "Out Of Scope" tier is an exclusion), and
+  ``rulesOfEngagement.content.testingRequirements`` for the required
+  User-Agent and request header.
+* A plain text list, for platforms without a researcher API this tool uses
+  (Bugcrowd, YesWeHack): one target per line, ``-`` or ``!`` in front of an
   exclusion, ``#`` for comments.
 
 Assets SENTINEL cannot test (mobile apps, source code, hardware, CIDR ranges)
@@ -33,6 +40,7 @@ import aiohttp
 from .programs import Program, _clean_host, _looks_like_range, _networks, _valid_host, program_from_dict
 
 HACKERONE_API = "https://api.hackerone.com/v1"
+INTIGRITI_API = "https://api.intigriti.com/external/researcher/v1"
 PAGE_SIZE = 100
 MAX_PAGES = 100
 _HOST_TYPES = {"url", "domain", "api", "website"}
@@ -159,11 +167,18 @@ def program_from_import(
     url: str = "",
     allow_unrepresented_exclusions: bool = False,
     rules_text: str = "",
+    platform_rules: ProgramRules | None = None,
+    extra_notes: Iterable[str] = (),
 ) -> Program:
     assets = list(assets)
     scope = classify(assets)
-    notes = ["Imported scope. Check it against the program page before scanning."]
+    notes = ["Imported scope. Check it against the program page before scanning.", *extra_notes]
     rules = rules_from_text("\n".join([rules_text, *(a.instruction for a in assets if a.instruction)]))
+    if platform_rules is not None:
+        # The platform's structured rules win over what was read from free text.
+        rules.headers.update(platform_rules.headers)
+        rules.header_templates.update(platform_rules.header_templates)
+        rules.rate_limit = platform_rules.rate_limit or rules.rate_limit
     if rules.header_templates:
         notes.append(
             "Required header(s) need your value before scanning (add under required_headers): "
@@ -245,6 +260,104 @@ def assets_from_text(text: str) -> list[ScopeAsset]:
         identifier = entry[1:].strip() if excluded else entry
         assets.append(ScopeAsset(identifier=identifier, asset_type="", in_scope=not excluded))
     return assets
+
+
+# ── Intigriti ─────────────────────────────────────────────────────────
+_INTIGRITI_TYPES = {"url": "url", "wildcard": "wildcard", "api": "api", "iprange": "ip_range"}
+_UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+
+def _enum_value(value: Any) -> str:
+    return str((value or {}).get("value") or "") if isinstance(value, dict) else str(value or "")
+
+
+def assets_from_intigriti(details: dict[str, Any]) -> list[ScopeAsset]:
+    """Scope assets from an Intigriti program details response."""
+    assets = []
+    for domain in ((details.get("domains") or {}).get("content")) or []:
+        kind = _enum_value(domain.get("type")).strip().lower()
+        tier = _enum_value(domain.get("tier")).lower()
+        assets.append(
+            ScopeAsset(
+                identifier=str(domain.get("endpoint") or ""),
+                # Unknown types (android, ios, other) keep their name and land in "not imported".
+                asset_type=_INTIGRITI_TYPES.get(kind, kind or "other"),
+                in_scope="out of scope" not in tier,
+                instruction=str(domain.get("description") or ""),
+            )
+        )
+    return assets
+
+
+def rules_from_intigriti(details: dict[str, Any]) -> tuple[ProgramRules, list[str]]:
+    """Required headers from the program's testing requirements, plus notes."""
+    content = ((details.get("rulesOfEngagement") or {}).get("content")) or {}
+    requirements = content.get("testingRequirements") or {}
+    rules = ProgramRules()
+    notes: list[str] = []
+    specs = []
+    if requirements.get("userAgent"):
+        specs.append(("User-Agent", str(requirements["userAgent"])))
+    header = str(requirements.get("requestHeader") or "")
+    if ":" in header:
+        name, _, value = header.partition(":")
+        specs.append((name.strip(), value.strip()))
+    for name, value in specs:
+        if not name or not value:
+            continue
+        if _PLACEHOLDER_RE.search(value):
+            rules.header_templates[name] = value
+        else:
+            rules.headers[name] = value
+    if requirements.get("automatedTooling") is not None:
+        notes.append(
+            f"Intigriti automatedTooling setting: {requirements['automatedTooling']} "
+            "(read the program's rules of engagement for what it allows)."
+        )
+    if content.get("safeHarbour") is False:
+        notes.append("The program does not state safe harbour.")
+    return rules, notes
+
+
+async def fetch_intigriti_program(program: str, token: str, *, api_base: str = INTIGRITI_API) -> dict[str, Any]:
+    """Program details by id, or by handle (looked up in the programs you can see)."""
+    base = api_base.rstrip("/")
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
+
+        async def get(url: str) -> Any:
+            async with session.get(url, headers=headers, allow_redirects=False) as response:
+                if response.status == 401:
+                    raise PermissionError("Intigriti rejected the API token (401). Check that it has not expired.")
+                if response.status == 404:
+                    raise LookupError(f"Intigriti program '{program}' not found or not visible to this account.")
+                if response.status == 429:
+                    raise RuntimeError("Intigriti rate limit reached; try again later.")
+                response.raise_for_status()
+                return await response.json()
+
+        program_id = program
+        if not _UUID_RE.match(program):
+            wanted = program.strip().lower()
+            offset, found = 0, None
+            while found is None and offset < MAX_PAGES * 500:
+                listing = await get(f"{base}/programs?limit=500&offset={offset}")
+                records = listing.get("records") or []
+                found = next(
+                    (
+                        r
+                        for r in records
+                        if wanted in {str(r.get("handle", "")).lower(), str(r.get("name", "")).lower()}
+                    ),
+                    None,
+                )
+                if len(records) < 500:
+                    break
+                offset += 500
+            if found is None:
+                raise LookupError(f"Intigriti program '{program}' not found among the programs this token can see.")
+            program_id = str(found.get("id"))
+        return dict(await get(f"{base}/programs/{program_id}"))
 
 
 async def fetch_hackerone_scope(
