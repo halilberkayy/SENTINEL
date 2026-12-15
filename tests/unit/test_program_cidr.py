@@ -106,3 +106,34 @@ async def test_connector_resolver_drops_excluded_addresses():
     client.restrict_addresses(lambda ip: False)
     with pytest.raises(OSError):
         await resolver.resolve("api.example.com", 443)
+
+
+def test_ipv6_written_exclusion_still_blocks_ipv4_addresses():
+    program = _program(scope={"ips": ["0.0.0.0/0", "::/0"]}, exclusions=["::ffff:10.0.0.0/104"])
+    assert not program.address_allowed("10.4.4.4")
+    assert not program.address_allowed("::ffff:10.4.4.4")
+    assert program.address_allowed("192.0.2.1")
+
+
+def test_dash_ranges_are_expanded_not_taken_for_host_names():
+    program = _program(exclusions=["10.0.0.1-10.0.0.50"])
+    assert not program.address_allowed("10.0.0.33") and program.address_allowed("10.0.0.51")
+    assert all("/" in entry for entry in program.exclusions)
+    with pytest.raises(ProgramError):
+        _program(exclusions=["10.0.0.50-10.0.0.1"])
+
+
+@pytest.mark.parametrize("host", ["a1-b2.de", "cafe.be", "dead-beef.cafe"])
+def test_hex_looking_host_names_stay_host_names(host):
+    assert _program(exclusions=[host]).exclusions == [host]
+
+
+async def test_own_connection_modules_are_skipped_when_ranges_are_excluded():
+    from sentinel_dast.core.config import Config
+    from sentinel_dast.core.scanner_engine import OWN_CONNECTION_MODULES, ScannerEngine
+
+    engine = ScannerEngine(Config())
+    engine.address_filter = _program(exclusions=["10.0.0.0/8"]).address_allowed
+    for module_id in sorted(OWN_CONNECTION_MODULES):
+        result = await engine._run_module(module_id, "https://api.example.com/", None)
+        assert result.status == "Skipped" and "excludes IP ranges" in result.details

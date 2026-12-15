@@ -45,6 +45,23 @@ class ScanResult:
     risk_level: str = "unknown"
 
 
+# Modules that resolve and connect without the shared HTTP client (raw sockets,
+# their own sessions or an external binary). Connection-time scope checks do not
+# reach them.
+OWN_CONNECTION_MODULES = frozenset(
+    {
+        "port_scanner",
+        "protocol_scanner",
+        "recursive_scanner",
+        "nmap_scanner",
+        "gobuster_scanner",
+        "nikto_scanner",
+        "nuclei_scanner",
+        "ffuf_scanner",
+    }
+)
+
+
 # ── Lazy Module Registry ──────────────────────────────────────────────
 # Maps module_id -> (module_path, class_name) for deferred imports.
 # Modules are only imported and instantiated when selected for a scan.
@@ -542,6 +559,19 @@ class ScannerEngine:
 
     async def _run_module(self, module_id: str, url: str, progress_callback: Callable | None) -> ScanResult:
         """Run an individual module with timing and error isolation."""
+        if self.address_filter is not None and module_id in OWN_CONNECTION_MODULES:
+            # These modules resolve and connect on their own (raw sockets or an
+            # external tool), so the HTTP client's address filter never sees
+            # their connections. With excluded ranges in force, refuse them.
+            return ScanResult(
+                module_name=module_id,
+                status="Skipped",
+                details=(
+                    "Skipped: the program excludes IP ranges, and this module opens its own connections, "
+                    "which the range check at connection time does not cover."
+                ),
+                risk_level="info",
+            )
         module = self.get_module(module_id)
         start = datetime.now(UTC)
 

@@ -30,7 +30,7 @@ from typing import Any
 
 import aiohttp
 
-from .programs import Program, _clean_host, _looks_like_range, _network, _valid_host, program_from_dict
+from .programs import Program, _clean_host, _looks_like_range, _networks, _valid_host, program_from_dict
 
 HACKERONE_API = "https://api.hackerone.com/v1"
 PAGE_SIZE = 100
@@ -72,14 +72,17 @@ def _truthy(value: Any) -> bool:
 
 
 def _place(scope: ImportedScope, raw: str, kind: str, asset: ScopeAsset) -> None:
-    network = _network(raw)
+    ranges = _networks(raw)
+    network = ranges[0] if len(ranges) == 1 else None
     host = str(network) if network is not None else _clean_host(raw)
     # "10.0.0.0/33" is meant as a range: never let it fall back to one address.
-    representable = network is not None or (not _looks_like_range(raw) and _valid_host(host))
+    representable = bool(ranges) or (not _looks_like_range(raw) and _valid_host(host))
     # Exclusions first and whatever the asset type: dropping one would widen the
     # scope a wildcard grants, so one that cannot be represented is reported.
     if not asset.in_scope:
-        if representable:
+        if ranges:
+            scope.exclusions.extend(str(n) for n in ranges)
+        elif representable:
             scope.exclusions.append(host)
         else:
             scope.unrepresented_exclusions.append(f"{raw} ({asset.asset_type or 'unknown type'})")
@@ -87,8 +90,8 @@ def _place(scope: ImportedScope, raw: str, kind: str, asset: ScopeAsset) -> None
     hostlike = kind in _HOST_TYPES | _WILDCARD_TYPES | _IP_TYPES or kind == ""
     if not hostlike or not representable:
         scope.untestable.append(f"{raw} ({asset.asset_type or 'unknown type'})")
-    elif network is not None:
-        scope.ips.append(host)  # an address or a CIDR range, as ipaddress writes it
+    elif ranges:
+        scope.ips.extend(str(n) for n in ranges)  # addresses and CIDR ranges, as ipaddress writes them
     elif kind in _WILDCARD_TYPES or host.startswith("*."):
         scope.wildcards.append(host)
     elif raw.lower().startswith(("http://", "https://")) and raw.split("://", 1)[1].rstrip("/").count("/"):

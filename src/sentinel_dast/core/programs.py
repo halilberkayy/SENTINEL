@@ -126,12 +126,57 @@ def _canonical(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> ipaddress.I
     return ip
 
 
-_RANGE_LIKE_RE = re.compile(r"^\s*\[?[0-9a-fA-F:.]+\]?/")
+_CIDR_PREFIX_RE = re.compile(r"^\s*\[?[0-9a-fA-F:.]+\]?\s*/")
+_IPV4_DASH_RE = re.compile(r"^\s*[\d.]+\s*-\s*[\d.]+\s*$")
+_IPV6_LIKE_RE = re.compile(r"^\s*\[?[0-9a-fA-F:]+\]?\s*(-\s*\[?[0-9a-fA-F:]+\]?\s*)?$")
+_DOTTED_DIGITS_RE = re.compile(r"^\s*[\d.]+\s*$")
 
 
 def _looks_like_range(value: str) -> bool:
-    """An address followed by '/': meant as CIDR, so it must parse as one."""
-    return bool(_RANGE_LIKE_RE.match(str(value)))
+    """Written as an address or range (CIDR, a-b, IPv6, dotted digits), so it must
+    parse as one rather than pass as a host name. Host names never match."""
+    text = str(value)
+    return bool(
+        _CIDR_PREFIX_RE.match(text)
+        or _IPV4_DASH_RE.match(text)
+        or (":" in text and _IPV6_LIKE_RE.match(text))
+        or _DOTTED_DIGITS_RE.match(text)
+    )
+
+
+def _networks(value: str) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    """CIDR, single address or a dash range (10.0.0.1-10.0.0.50) as networks; [] if none."""
+    text = str(value).strip()
+    network = _network(text)
+    if network is not None:
+        return [network]
+    if "-" in text and "/" not in text:
+        first, _, last = (part.strip().strip("[]") for part in text.partition("-"))
+        try:
+            start, end = ipaddress.ip_address(first), ipaddress.ip_address(last)
+        except ValueError:
+            return []
+        if isinstance(start, ipaddress.IPv4Address) and isinstance(end, ipaddress.IPv4Address) and start <= end:
+            return list(ipaddress.summarize_address_range(start, end))
+        if isinstance(start, ipaddress.IPv6Address) and isinstance(end, ipaddress.IPv6Address) and start <= end:
+            return list(ipaddress.summarize_address_range(start, end))
+        return []
+    return []
+
+
+def _ip_entry(value: object) -> str:
+    return str(value).strip()
+
+
+def _ipv4_of_mapped_network(
+    network: ipaddress.IPv4Network | ipaddress.IPv6Network,
+) -> ipaddress.IPv4Network | None:
+    """``::ffff:10.0.0.0/104`` as ``10.0.0.0/8``; None for anything else."""
+    if isinstance(network, ipaddress.IPv6Network) and network.prefixlen >= 96:
+        mapped = network.network_address.ipv4_mapped
+        if mapped is not None:
+            return ipaddress.ip_network(f"{mapped}/{network.prefixlen - 96}", strict=False)  # type: ignore[return-value]
+    return None
 
 
 def _valid_host(value: str) -> bool:
@@ -156,7 +201,7 @@ class Scope:
             domains=sorted({_clean_host(d) for d in self.domains if d}),
             wildcards=sorted({_clean_host(w) for w in self.wildcards if w}),
             urls=sorted({u.strip() for u in self.urls if u.strip()}),
-            ips=sorted({str(_network(i) or i).strip() for i in self.ips if str(i).strip()}),
+            ips=sorted({_ip_entry(n) for i in self.ips if str(i).strip() for n in (_networks(i) or [str(i).strip()])}),
         )
 
     @property
@@ -271,15 +316,23 @@ class Program:
         return False, f"{host} is outside the program scope"
 
     def excluded_ranges(self) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
-        return [n for n in (_network(e) for e in self.exclusions) if n is not None]
+        ranges: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+        for entry in self.exclusions:
+            for network in _networks(entry):
+                ranges.append(network)
+                mapped = _ipv4_of_mapped_network(network)
+                if mapped is not None:
+                    ranges.append(mapped)
+        return ranges
 
     def address_allowed(self, value: str) -> bool:
-        """False when an IP address (any IPv6 form of an IPv4 one included) is in an excluded range."""
+        """False when an IP address, as given or as the IPv4 address it embeds, is in an excluded range."""
         try:
-            ip = _canonical(ipaddress.ip_address(str(value).split("%", 1)[0]))
+            raw = ipaddress.ip_address(str(value).split("%", 1)[0])
         except ValueError:
             return False
-        return not any(ip.version == net.version and ip in net for net in self.excluded_ranges())
+        candidates = {raw, _canonical(raw)}
+        return not any(c.version == n.version and c in n for c in candidates for n in self.excluded_ranges())
 
     def scope_domains_for_scanner(self) -> list[str]:
         """Extra domains the HTTP client may follow, in its ``*.example.com`` form."""
@@ -395,17 +448,20 @@ def program_from_dict(raw: dict[str, Any], *, source_path: str = "") -> Program:
     if rate_limit < 0 or rate_limit > 1000:
         raise ProgramError("'rate_limit' must be between 0 and 1000 requests per second")
 
-    exclusions = []
+    exclusions: list[str] = []
     for entry in raw.get("exclusions") or []:
         if not str(entry).strip():
             continue
-        network = _network(str(entry))
-        if network is None and _looks_like_range(str(entry)):
-            # "10.0.0.0/33" must not shrink to the single address 10.0.0.0.
-            raise ProgramError(f"invalid CIDR range in exclusions: {entry!r}")
-        # CIDR ranges and addresses are kept as written by ipaddress; hosts are
-        # normalised (which would otherwise cut "10.0.0.0/8" to "10.0.0.0").
-        exclusions.append(str(network) if network is not None else _clean_host(entry))
+        networks = _networks(str(entry))
+        if networks:
+            # CIDR, single addresses and dash ranges become ipaddress networks; a
+            # host is normalised (which would cut "10.0.0.0/8" to "10.0.0.0").
+            exclusions.extend(str(n) for n in networks)
+            continue
+        if _looks_like_range(str(entry)):
+            # "10.0.0.0/33" or "10.0.0.9-10.0.0.1" must not pass as a host name.
+            raise ProgramError(f"invalid address range in exclusions: {entry!r}")
+        exclusions.append(_clean_host(entry))
     for pattern in exclusions:
         if _network(pattern) is None and not _valid_host(pattern):
             raise ProgramError(f"invalid exclusion {pattern!r}")
