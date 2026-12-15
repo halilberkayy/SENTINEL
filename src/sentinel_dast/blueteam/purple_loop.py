@@ -20,7 +20,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 from urllib.parse import unquote_plus
 
-from .detection_rules import _CATEGORY_SIGMA_TEMPLATES, _classify_finding_key
+from .detection_rules import _CATEGORY_SIGMA_TEMPLATES, _classify_finding_key, sigma_keywords
 from .log_analyzer import _ATTACK_SIGNATURES, _parse_log_line
 
 # Upper bound on log lines read; the work is findings x lines.
@@ -120,7 +120,7 @@ def _sigma_hit(path: str, category: str | None) -> bool:
     if category is None or category not in _CATEGORY_SIGMA_TEMPLATES:
         return False
     lowered = path.lower()
-    return any(kw.lower() in lowered for kw in _CATEGORY_SIGMA_TEMPLATES[category]["keywords"])
+    return any(kw.lower() in lowered for kw in sigma_keywords(_CATEGORY_SIGMA_TEMPLATES[category]))
 
 
 def _modsec_hit(path: str, category: str | None) -> bool:
@@ -144,13 +144,15 @@ def _modsec_hit(path: str, category: str | None) -> bool:
 
 def evaluate_detection(findings: list[dict[str, Any]], access_log: str) -> PurpleReport:
     """Check each proven finding against the requests the target actually logged."""
-    requests: list[str] = []
+    # (decoded, raw): the payload match and the log analyzer / ModSecurity (which
+    # decodes ARGS) use the decoded path; Sigma runs on the raw logged URI.
+    requests: list[tuple[str, str]] = []
     for count, line in enumerate(access_log.splitlines()):
         if count >= MAX_LOG_LINES:
             break
         entry = _parse_log_line(line)
         if entry is not None:
-            requests.append(_decoded(entry["path"]))
+            requests.append((_decoded(entry["path"]), entry["path"]))
 
     report = PurpleReport()
     for finding in findings:
@@ -171,13 +173,13 @@ def evaluate_detection(findings: list[dict[str, Any]], access_log: str) -> Purpl
             result.reason = "The finding carries no payload to look for."
         else:
             needle = _decoded(payload).lower()
-            matches = [path for path in requests if needle in path.lower()]
+            matches = [(path, raw) for path, raw in requests if needle in path.lower()]
             result.matched_requests = len(matches)
             if not matches:
                 result.reason = "The payload does not appear in the supplied log."
-            for path in matches:
+            for path, raw in matches:
                 result.log_analyzer = result.log_analyzer or _log_analyzer_hit(path, category)
-                result.sigma = result.sigma or _sigma_hit(path, category)
+                result.sigma = result.sigma or _sigma_hit(raw, category)
                 result.modsecurity = result.modsecurity or _modsec_hit(path, category)
             if matches:
                 result.sample_request = matches[0][:300]

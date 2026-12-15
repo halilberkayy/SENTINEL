@@ -10,9 +10,11 @@ defensive artifacts:
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import quote
 
 _CATEGORY_SIGMA_TEMPLATES: dict[str, dict[str, Any]] = {
     "sqli": {
@@ -64,11 +66,25 @@ _CATEGORY_SIGMA_TEMPLATES: dict[str, dict[str, Any]] = {
         "modsec_id": 950104,
     },
     "ssrf": {
-        "title": "SENTINEL — Server-Side Request Forgery (SSRF) Metadata Probe",
+        "title": "SENTINEL — Server-Side Request Forgery (SSRF) Probe",
         "mitre": ["attack.discovery", "attack.t1552.005"],
         "level": "critical",
-        "keywords": ["169.254.169.254", "metadata.google.internal", "127.0.0.1", "file://", "gopher://"],
-        "modsec_rx": r"(?i:(169\.254\.169\.254|metadata\.google\.internal|gopher://|dict://))",
+        "keywords": [
+            "169.254.169.254",
+            "metadata.google.internal",
+            "100.100.100.200",
+            "=http://127.",
+            "=http://localhost",
+            "=http://[::",
+            "=http://0.0.0.0",
+            "file://",
+            "gopher://",
+            "dict://",
+        ],
+        "modsec_rx": (
+            r"(?i:(169\.254\.169\.254|metadata\.google\.internal|100\.100\.100\.200|"
+            r"(file|gopher|dict|ldap|jar)://|https?://(127\.|localhost\b|0\.0\.0\.0|\[::)))"
+        ),
         "modsec_id": 950105,
     },
     "ssti": {
@@ -94,6 +110,26 @@ _CATEGORY_SIGMA_TEMPLATES: dict[str, dict[str, Any]] = {
         "modsec_name_rx": r"(?i)(url|uri|next|redirect|return|dest|continue|goto|target|forward|callback)",
         "modsec_id": 950108,
     },
+    "nosqli": {
+        "title": "SENTINEL — NoSQL Operator Injection Attempt",
+        "mitre": ["attack.initial_access", "attack.t1190"],
+        "level": "high",
+        "keywords": ["$ne", "$gt", "$gte", "$lt", "$lte", "$nin", "$regex", "$where", "$exists", "$expr"],
+        "modsec_rx": r"(?i:(\$(ne|gt|gte|lt|lte|nin|regex|where|exists|expr)\b))",
+        "modsec_id": 950109,
+    },
+    "crlf": {
+        "title": "SENTINEL — CRLF / Response Header Injection Attempt",
+        "mitre": ["attack.initial_access", "attack.t1190"],
+        "level": "medium",
+        # Raw access logs keep the request URI encoded, so the keywords are the
+        # encoded forms (CR, LF and the UTF-8 sequences some stacks fold to them).
+        "keywords": ["%0d", "%0a", "%e5%98%8a", "%e5%98%8d"],
+        # ModSecurity decodes ARGS, so the rule looks for CR and LF themselves. The
+        # pattern has to be valid both as PCRE and as Python re (the purple loop).
+        "modsec_rx": r"[\r\n]",
+        "modsec_id": 950110,
+    },
     "cors": {
         "title": "SENTINEL — Suspicious Cross-Origin API Credential Access",
         "mitre": ["attack.collection", "attack.t1185"],
@@ -105,8 +141,32 @@ _CATEGORY_SIGMA_TEMPLATES: dict[str, dict[str, Any]] = {
 }
 
 
+def sigma_keywords(template: dict[str, Any]) -> list[str]:
+    """Each keyword as written and percent-encoded.
+
+    nginx and Apache log the request URI as the client sent it, so ``{{`` shows
+    up as ``%7B%7B`` in a raw log. Sigma ``contains`` is case-insensitive, which
+    covers ``%7b`` against ``%7B``.
+    """
+    seen: dict[str, None] = {}
+    for keyword in template["keywords"]:
+        seen.setdefault(keyword, None)
+        seen.setdefault(quote(keyword, safe=""), None)
+        seen.setdefault(quote(keyword, safe="=."), None)  # value encoded, separator not
+        seen.setdefault(quote(keyword, safe="/:=."), None)
+    return list(seen)
+
+
 def _classify_finding_key(finding: dict[str, Any]) -> str | None:
     blob = " ".join(str(finding.get(k) or "") for k in ("title", "type", "category", "cwe_id", "description")).lower()
+    # NoSQL before SQL ("nosql" contains "sql"), CRLF and SSRF before command
+    # injection (a "resource" or "source" is not "rce").
+    if any(k in blob for k in ("nosql", "cwe-943")):
+        return "nosqli"
+    if any(k in blob for k in ("crlf", "response splitting", "header injection", "cwe-93", "cwe-113")):
+        return "crlf"
+    if any(k in blob for k in ("ssrf", "server-side request forgery", "cwe-918")):
+        return "ssrf"
     if any(k in blob for k in ("sql", "cwe-89")):
         return "sqli"
     if any(k in blob for k in ("xss", "cross-site scripting", "cwe-79")):
@@ -119,10 +179,8 @@ def _classify_finding_key(finding: dict[str, Any]) -> str | None:
         return "ssti"
     if any(k in blob for k in ("open redirect", "open_redirect", "cwe-601")):
         return "open_redirect"
-    if any(k in blob for k in ("command injection", "cmd", "cwe-78", "rce")):
+    if any(k in blob for k in ("command injection", "cmd_injection", "cwe-78")) or re.search(r"\brce\b", blob):
         return "cmd_injection"
-    if any(k in blob for k in ("ssrf", "cwe-918")):
-        return "ssrf"
     if any(k in blob for k in ("cors", "cwe-942")):
         return "cors"
     return None
@@ -133,7 +191,7 @@ def _render_sigma_yaml(rule_key: str, template: dict[str, Any], target: str) -> 
     rule_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"sentinel.sigma.{rule_key}"))
     tags_yaml = "\n".join(f"    - {tag}" for tag in template["mitre"])
     # YAML single-quoted scalars escape a quote by doubling it.
-    kw_yaml = "\n".join("            - '" + kw.replace("'", "''") + "'" for kw in template["keywords"])
+    kw_yaml = "\n".join("            - '" + kw.replace("'", "''") + "'" for kw in sigma_keywords(template))
     return (
         f"title: {template['title']}\n"
         f"id: {rule_id}\n"

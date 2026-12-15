@@ -58,6 +58,10 @@ CASES = [
     Case("ssti", "ssti_scanner", "/ssti?name=guest", r"ssti|template"),
     Case("cors", "cors_scanner", "/cors", r"cors"),
     Case("headers", "headers_scanner", "/headers", r"missing_header|header"),
+    Case("ssrf", "ssrf_scanner", "/fetch?url=https://feeds.lab.test/news.xml", r"ssrf"),
+    Case("xxe", "xxe_scanner", "/xml", r"xxe"),
+    Case("nosqli", "nosqli_scanner", "/nosql?user=alice", r"nosql"),
+    Case("crlf", "crlf_scanner", "/lang?lang=en", r"crlf"),
 ]
 
 

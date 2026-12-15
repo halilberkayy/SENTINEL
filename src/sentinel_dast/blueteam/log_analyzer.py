@@ -131,7 +131,24 @@ _ATTACK_SIGNATURES: list[tuple[str, str, str, str, re.Pattern[str] | _RedirectMa
         "critical",
         "T1552.005",
         "ssrf",
-        re.compile(r"(?i)(169\.254\.169\.254|metadata\.google\.internal|100\.100\.100\.200|gopher://)"),
+        re.compile(
+            r"(?i)(169\.254\.169\.254|metadata\.google\.internal|100\.100\.100\.200|"
+            r"(?:file|gopher|dict|ldap|jar)://|=\s*https?://(?:127\.|localhost\b|0\.0\.0\.0|\[::))"
+        ),
+    ),
+    (
+        "NoSQL Operator Injection Attempt",
+        "high",
+        "T1190",
+        "nosqli",
+        re.compile(r"(?i)\$(?:ne|gt|gte|lt|lte|nin|regex|where|exists|expr)\b"),
+    ),
+    (
+        "CRLF / Header Injection Attempt",
+        "medium",
+        "T1190",
+        "crlf",
+        re.compile("[\r\n\u560a\u560d]"),
     ),
     (
         "Sensitive File / Webshell Access Attempt",

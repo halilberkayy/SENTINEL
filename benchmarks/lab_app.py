@@ -13,11 +13,16 @@ started by ``scripts/benchmark.py`` for the length of a run. Never expose it.
 from __future__ import annotations
 
 import html
+import io
+import json
 import re
 import secrets
 import sqlite3
 import subprocess
 import tempfile
+import urllib.request
+import xml.sax
+import xml.sax.handler
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl
@@ -264,6 +269,143 @@ async def safe_invoice(request: Request, id: str = "") -> Response:
     if not invoice or invoice[0] != user:
         return page("<p>No such invoice.</p>", 404)
     return page(f"<p>{html.escape(invoice[1])}</p>")
+
+
+# ── Server-side request forgery ───────────────────────────────────────
+# /vuln/fetch fetches whatever URL it is given (urllib also opens file://);
+# /safe/fetch only fetches from an allow-list of feed hosts.
+FEED_ALLOW_LIST = {"https://feeds.lab.test/news.xml"}
+
+
+@app.get("/vuln/fetch")
+async def fetch_vuln(url: str = "https://feeds.lab.test/news.xml"):
+    try:
+        with urllib.request.urlopen(url, timeout=2) as remote:  # noqa: S310 - the flaw
+            body = remote.read(65536).decode("utf-8", "replace")
+    except Exception as exc:  # noqa: BLE001 - an error page, like many real apps show
+        return page(f"<h1>Preview</h1><p>Could not fetch: {html.escape(type(exc).__name__)}</p>")
+    return page(f"<h1>Preview</h1><pre>{html.escape(body)}</pre>")
+
+
+@app.get("/safe/fetch")
+async def fetch_safe(url: str = "https://feeds.lab.test/news.xml"):
+    if url not in FEED_ALLOW_LIST:
+        return page("<h1>Preview</h1><p>That feed is not on the allow-list.</p>")
+    return page("<h1>Preview</h1><p>Feed preview is offline in the lab.</p>")
+
+
+# ── XML external entities ─────────────────────────────────────────────
+class _TextCollector(xml.sax.handler.ContentHandler):
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: list[str] = []
+
+    def characters(self, content: str) -> None:
+        self.parts.append(content)
+
+
+def _parse_xml(body: bytes, *, external_entities: bool) -> str:
+    collector = _TextCollector()
+    parser = xml.sax.make_parser()  # noqa: S317 - deliberately vulnerable lab (XXE case)
+    parser.setFeature(xml.sax.handler.feature_external_ges, external_entities)  # the flaw when True
+    parser.setFeature(xml.sax.handler.feature_external_pes, False)
+    parser.setContentHandler(collector)
+    parser.parse(io.BytesIO(body))
+    return "".join(collector.parts)
+
+
+async def _xml_endpoint(request: Request, *, external_entities: bool) -> Response:
+    body = await request.body()
+    if not external_entities and b"<!DOCTYPE" in body.upper():
+        return PlainTextResponse("DTDs are not accepted in xml input", status_code=400)
+    try:
+        text = _parse_xml(body, external_entities=external_entities)
+    except Exception as exc:  # noqa: BLE001
+        return PlainTextResponse(f"Invalid xml: {type(exc).__name__}", status_code=400)
+    return PlainTextResponse(f"Imported: {text.strip()[:4000]}")
+
+
+@app.post("/vuln/xml")
+async def xml_vuln(request: Request) -> Response:
+    return await _xml_endpoint(request, external_entities=True)
+
+
+@app.post("/safe/xml")
+async def xml_safe(request: Request) -> Response:
+    return await _xml_endpoint(request, external_entities=False)
+
+
+# ── NoSQL injection ───────────────────────────────────────────────────
+# A document "collection" with a Mongo-style matcher. /vuln/nosql parses the
+# parameter as JSON when it can, so an operator object reaches the query;
+# /safe/nosql always compares the parameter as a string.
+USERS = [{"user": "alice", "role": "admin"}, {"user": "bob", "role": "member"}, {"user": "carol", "role": "member"}]
+
+
+def _matches(value: object, condition: object) -> bool:
+    if not isinstance(condition, dict):
+        return value == condition
+    for operator, operand in condition.items():
+        if operator == "$eq" and value != operand:
+            return False
+        if operator == "$ne" and value == operand:
+            return False
+        if operator in ("$gt", "$lt") and not isinstance(value, str):
+            return False
+        if operator == "$gt" and not value > operand:  # type: ignore[operator]
+            return False
+        if operator == "$lt" and not value < operand:  # type: ignore[operator]
+            return False
+        if operator == "$regex" and not (isinstance(value, str) and re.search(str(operand), value)):
+            return False
+        if not operator.startswith("$"):
+            return False
+    return True
+
+
+def _render_users(rows: list[dict]) -> HTMLResponse:
+    items = "".join(f"<li>{html.escape(r['user'])} ({html.escape(r['role'])})</li>" for r in rows)
+    return page(f"<h1>Directory</h1><ul>{items or '<li>No match.</li>'}</ul>")
+
+
+@app.get("/vuln/nosql")
+async def nosql_vuln(user: str = "alice"):
+    try:
+        condition: object = json.loads(user)  # the flaw: an object becomes a query operator
+    except ValueError:
+        condition = user
+    return _render_users([row for row in USERS if _matches(row["user"], condition)])
+
+
+@app.get("/safe/nosql")
+async def nosql_safe(user: str = "alice"):
+    return _render_users([row for row in USERS if row["user"] == user])
+
+
+# ── CRLF injection ────────────────────────────────────────────────────
+# Starlette refuses CR/LF in header values, so /vuln/lang reproduces a server
+# that writes the raw value into the header block: each injected line becomes
+# a header of its own. /safe/lang strips CR and LF first.
+def _language_response(raw: str) -> Response:
+    response = page("<h1>Language saved</h1>")
+    raw = raw.encode("latin-1", "ignore").decode("latin-1")  # header bytes are latin-1
+    lines = raw.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    response.headers["Content-Language"] = lines[0][:64] or "en"
+    for line in lines[1:]:
+        name, sep, value = line.partition(":")
+        if sep and re.fullmatch(r"[A-Za-z0-9-]{1,64}", name.strip()):
+            response.headers.append(name.strip(), value.strip()[:256])
+    return response
+
+
+@app.get("/vuln/lang")
+async def lang_vuln(lang: str = "en"):
+    return _language_response(lang)
+
+
+@app.get("/safe/lang")
+async def lang_safe(lang: str = "en"):
+    return _language_response(lang.replace("\r", "").replace("\n", ""))
 
 
 @app.get("/")
