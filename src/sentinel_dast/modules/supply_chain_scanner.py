@@ -252,7 +252,7 @@ class SupplyChainScanner(BaseScanner):
             if not response:
                 return
 
-            content = await response_text(response)
+            content = await response_text(response, limit=200_000)
 
             # Extract script sources
             script_pattern = r'<script[^>]*src=[\'"]([^\'"]+)[\'"]'
@@ -283,7 +283,7 @@ class SupplyChainScanner(BaseScanner):
             if not response:
                 return
 
-            content = await response_text(response)
+            content = await response_text(response, limit=200_000)
 
             # Library detection patterns
             version_patterns = {
@@ -401,7 +401,7 @@ class SupplyChainScanner(BaseScanner):
                     response = await self.http_client.get(test_url)
 
                     if response and response.status == 200:
-                        content = await response_text(response)
+                        content = await response_text(response, limit=200_000)
                         content_type = response.headers.get("Content-Type", "")
 
                         # Verify it's actually the file (not a 404 page)
@@ -524,7 +524,7 @@ class SupplyChainScanner(BaseScanner):
             if not response:
                 return
 
-            content = await response_text(response)
+            content = await response_text(response, limit=200_000)
 
             # Find all script and link tags with external sources
             cdn_patterns = [
@@ -575,7 +575,7 @@ class SupplyChainScanner(BaseScanner):
             if not response:
                 return
 
-            content = await response_text(response)
+            content = await response_text(response, limit=200_000)
 
             # Extract inline scripts
             script_pattern = r"<script[^>]*>(.*?)</script>"
@@ -610,7 +610,7 @@ class SupplyChainScanner(BaseScanner):
             if not response:
                 return
 
-            content = await response_text(response)
+            content = await response_text(response, limit=200_000)
 
             # Find all external resources
             src_pattern = r'(?:src|href)=[\'"]([^\'"]+)[\'"]'

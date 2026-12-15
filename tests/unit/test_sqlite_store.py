@@ -158,6 +158,7 @@ def test_every_committed_row_is_anchored(anchored):
         "ok": True,
         "checked": 3,
         "mismatch_at": None,
+        "unanchored_at": None,
         "unreadable_lines": 0,
     }
 
@@ -207,3 +208,46 @@ def test_an_unwritable_anchor_never_loses_the_row(tmp_path, monkeypatch):
 def test_no_anchor_configured_keeps_the_old_report(store):
     store.save_scan("a", {"target": "https://a.example"})
     assert store.verify_audit_chain() == {"ok": True, "rows": 1, "broken_at": None}
+
+
+def test_an_emptied_or_garbled_anchor_fails_closed(anchored):
+    store, anchor = anchored
+    store.save_scan("a", {"target": "https://a.example"})
+    anchor.write_text("")
+    assert not store.verify_audit_chain()["ok"], "an empty anchor is no evidence"
+    anchor.write_text('{"seq": 1, "hash": "x"\n')
+    assert not store.verify_audit_chain()["ok"]
+
+
+def test_a_missed_anchor_is_caught_up_and_a_gap_is_reported(anchored, monkeypatch):
+    store, anchor = anchored
+    store.save_scan("a", {"target": "https://a.example"})  # seq 1, anchored
+    real_open = os.open
+
+    def failing_open(path, *args, **kwargs):
+        if str(path) == str(anchor):
+            raise OSError("disk full")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", failing_open)
+    store.save_scan("b", {"target": "https://b.example"})  # seq 2, anchor write fails
+    report = store.verify_audit_chain()
+    assert not report["ok"] and report["anchor"]["unanchored_at"] == 2
+
+    monkeypatch.setattr(os, "open", real_open)
+    store.save_scan("c", {"target": "https://c.example"})  # seq 3 also writes the missed seq 2
+    assert [json.loads(line)["seq"] for line in anchor.read_text().splitlines()] == [1, 2, 3]
+    assert store.verify_audit_chain()["ok"]
+
+
+def test_anchoring_can_start_on_an_existing_database(tmp_path, monkeypatch):
+    db = tmp_path / "data" / "sentinel.db"
+    plain = SQLiteScanStore(db)
+    plain.save_scan("old", {"target": "https://old.example"})
+    plain.close()
+    monkeypatch.setenv("SENTINEL_AUDIT_ANCHOR", str(tmp_path / "audit.anchor"))
+    store = SQLiteScanStore(db)
+    store.save_scan("new", {"target": "https://new.example"})
+    report = store.verify_audit_chain()
+    assert report["ok"] and report["anchor"]["checked"] == 1
+    store.close()

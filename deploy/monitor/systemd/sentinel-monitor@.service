@@ -20,8 +20,7 @@ ExecStart=/opt/sentinel/venv/bin/sentinel-monitor \
     --url ${SENTINEL_MONITOR_URL} \
     --profile ${SENTINEL_MONITOR_PROFILE} \
     --min-severity ${SENTINEL_MONITOR_MIN_SEVERITY} \
-    --state-dir /var/lib/sentinel/monitor/%i \
-    --json
+    --state-dir /var/lib/sentinel/monitor/%i
 StateDirectory=sentinel/monitor/%i
 StateDirectoryMode=0700
 UMask=0077

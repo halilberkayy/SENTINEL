@@ -3,4 +3,4 @@
 # flock keeps a slow scan from overlapping the next one.
 #
 # m  h    dom mon dow  command
-17 */6  *   *   *    flock -n /var/lib/sentinel/monitor.lock sh -c 'set -a; . /etc/sentinel/monitor/shop.env; set +a; exec /opt/sentinel/venv/bin/sentinel-monitor --url "$SENTINEL_MONITOR_URL" --profile "$SENTINEL_MONITOR_PROFILE" --min-severity "$SENTINEL_MONITOR_MIN_SEVERITY" --state-dir /var/lib/sentinel/monitor/shop --json' >> /var/log/sentinel/monitor.log 2>&1
+17 */6  *   *   *    flock -n /var/lib/sentinel/monitor.lock sh -c 'set -a; . /etc/sentinel/monitor/shop.env; set +a; exec /opt/sentinel/venv/bin/sentinel-monitor --url "$SENTINEL_MONITOR_URL" --profile "$SENTINEL_MONITOR_PROFILE" --min-severity "$SENTINEL_MONITOR_MIN_SEVERITY" --state-dir /var/lib/sentinel/monitor/shop' >> /var/log/sentinel/monitor.log 2>&1

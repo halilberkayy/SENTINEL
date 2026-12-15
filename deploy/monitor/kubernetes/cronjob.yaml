@@ -45,7 +45,6 @@ spec:
                 - --profile=config
                 - --min-severity=medium
                 - --state-dir=/state
-                - --json
               envFrom:
                 - secretRef:
                     name: sentinel-monitor      # SENTINEL_LICENSE_KEY, SENTINEL_ALERT_WEBHOOK, SIEM settings

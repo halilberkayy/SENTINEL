@@ -95,6 +95,13 @@ class SQLiteScanStore:
             os.close(os.open(self.path, os.O_WRONLY | os.O_CREAT, PRIVATE_FILE_MODE))
         anchor = os.getenv(ANCHOR_ENV, "").strip()
         self._anchor: Path | None = Path(anchor) if anchor else None
+        self._anchored_seq: int | None = None
+        if self._anchor is not None and self._anchor.is_file():
+            try:
+                existing, _ = _read_anchors(self._anchor)
+                self._anchored_seq = max((seq for seq, _ in existing), default=None)
+            except OSError:
+                self._anchored_seq = None
         self._lock = threading.Lock()
         self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self._db.executescript(_SCHEMA)
@@ -226,8 +233,16 @@ class SQLiteScanStore:
 
     # ── Internals ──────────────────────────────────────────────────────
     def _check_anchor(self, held: dict[int, str]) -> dict[str, Any]:
+        """Every anchor must match the database, and every row from the first
+        anchored one on must be anchored. Anything else fails closed."""
         assert self._anchor is not None
-        report: dict[str, Any] = {"path": str(self._anchor), "ok": True, "checked": 0, "mismatch_at": None}
+        report: dict[str, Any] = {
+            "path": str(self._anchor),
+            "ok": True,
+            "checked": 0,
+            "mismatch_at": None,
+            "unanchored_at": None,
+        }
         if not self._anchor.is_file():
             # Rows exist but nothing was ever anchored: the anchor was removed or never written.
             report.update(ok=not held, missing=True)
@@ -239,28 +254,55 @@ class SQLiteScanStore:
             return report
         report["checked"] = len(anchors)
         report["unreadable_lines"] = unreadable
-        for seq, anchored in sorted(anchors):
-            if held.get(seq) != anchored:
+        if unreadable:
+            report["ok"] = False  # a line that does not parse is not evidence of anything
+        if not anchors:
+            report.update(ok=report["ok"] and not held, missing=bool(held))
+            return report
+        anchored = dict(anchors)
+        for seq in sorted(anchored):
+            if held.get(seq) != anchored[seq]:
                 report.update(ok=False, mismatch_at=seq)
                 break
+        # Anchoring may start on a database that already had rows; from the first
+        # anchored row on, a row without an anchor is one the file never saw.
+        first = min(anchored)
+        missing = [seq for seq in sorted(held) if seq >= first and seq not in anchored]
+        if missing:
+            report.update(ok=False, unanchored_at=missing[0])
         return report
 
     def _write_anchor(self) -> None:
-        """Append the head row to the anchor file. Called after COMMIT, lock held."""
+        """Append every row not yet anchored (the head row on first use).
+
+        Called after COMMIT with the lock held. A failed or short write is
+        logged and caught up on the next commit; until then verify reports
+        the gap.
+        """
         if self._anchor is None:
             return
         try:
-            row = self._db.execute("SELECT seq, hash, at FROM audit_log ORDER BY seq DESC LIMIT 1").fetchone()
-            if row is None:
+            if self._anchored_seq is None:
+                rows = self._db.execute("SELECT seq, hash, at FROM audit_log ORDER BY seq DESC LIMIT 1").fetchall()
+            else:
+                rows = self._db.execute(
+                    "SELECT seq, hash, at FROM audit_log WHERE seq > ? ORDER BY seq", (self._anchored_seq,)
+                ).fetchall()
+            if not rows:
                 return
-            line = json.dumps({"seq": row[0], "hash": row[1], "at": row[2]}, separators=(",", ":")) + "\n"
+            data = "".join(
+                json.dumps({"seq": seq, "hash": digest, "at": at}, separators=(",", ":")) + "\n"
+                for seq, digest, at in rows
+            ).encode("utf-8")
             fd = os.open(self._anchor, os.O_WRONLY | os.O_APPEND | os.O_CREAT, PRIVATE_FILE_MODE)
             try:
-                os.write(fd, line.encode("utf-8"))
+                written = os.write(fd, data)
             finally:
                 os.close(fd)
+            if written != len(data):
+                raise OSError(f"short write ({written} of {len(data)} bytes)")
+            self._anchored_seq = rows[-1][0]
         except Exception:  # noqa: BLE001 - never undo a committed row over its anchor
-            # The row is committed; a missing anchor shows up in verify_audit_chain.
             logger.exception("could not write the audit anchor to %s", self._anchor)
 
     def _append_audit(self, actor: str, action: str, subject: str, detail: dict[str, Any]) -> None:

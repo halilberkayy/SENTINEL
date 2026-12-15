@@ -15,7 +15,6 @@ services:
       - --min-severity=${SENTINEL_MONITOR_MIN_SEVERITY:-medium}
       - --state-dir=/state
       - --every=6h
-      - --json
     env_file: monitor.env
     volumes:
       - monitor-state:/state
