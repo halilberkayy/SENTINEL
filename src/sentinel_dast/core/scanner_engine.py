@@ -162,6 +162,9 @@ class ScannerEngine:
         # Optional host predicate applied on top of scope_domains (bug bounty
         # program exclusions). Every request and redirect hop must pass it.
         self.scope_filter: Callable[[str], bool] | None = None
+        # Predicate over resolved IP addresses (a program's excluded CIDR ranges),
+        # enforced by the HTTP client's resolver when connections are made.
+        self.address_filter: Callable[[str], bool] | None = None
         self.semaphore = asyncio.Semaphore(config.scanner.concurrent_requests)
         self.results: list[ScanResult] = []
         self.start_time: datetime | None = None
@@ -357,6 +360,8 @@ class ScannerEngine:
             )
         if self.scope_filter is not None:
             self.http_client.restrict_scope(self.scope_filter)
+        if self.address_filter is not None:
+            self.http_client.restrict_addresses(self.address_filter)
         # Modules read this flag when they map the injection surface.
         self.crawl = crawl
         self.http_client._crawl = getattr(self.http_client, "_crawl", False) or crawl

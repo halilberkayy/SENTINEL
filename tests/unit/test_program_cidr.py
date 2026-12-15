@@ -17,7 +17,6 @@ def _program(**raw):
 @pytest.fixture
 def fake_dns(monkeypatch):
     table = {"api.example.com": ("203.0.113.10",), "vpn.example.com": ("10.20.30.40",)}
-    programs._resolve.cache_clear()
     monkeypatch.setattr(programs, "_resolve", lambda host: table.get(host, ()))
     return table
 
@@ -33,7 +32,7 @@ def test_excluded_range_blocks_an_address_and_a_hostname(fake_dns):
     program = _program(exclusions=["10.0.0.0/8"])
     assert not program.allows("http://10.1.2.3/")[0]
     allowed, reason = program.allows("https://vpn.example.com/")
-    assert not allowed and "10.0.0.0/8" in reason
+    assert not allowed and "excludes" in reason and "10.20.30.40" not in reason
     assert program.allows("https://api.example.com/")[0]
 
 
@@ -56,3 +55,54 @@ def test_ranges_survive_loading_and_bad_ones_are_rejected():
     assert program.scope.ips == ["192.0.2.0/24"]
     with pytest.raises(ProgramError):
         _program(scope={"ips": ["300.1.1.0/24"]})
+
+
+@pytest.mark.parametrize("literal", ["::ffff:10.1.2.3", "2002:0a01:0203::1"])
+def test_ipv6_forms_of_an_excluded_ipv4_are_blocked(literal):
+    program = _program(scope={"ips": ["::/0", "0.0.0.0/0"]}, exclusions=["10.0.0.0/8"])
+    assert not program.allows(f"http://[{literal}]/")[0]
+    assert not program.address_allowed(literal)
+    assert program.address_allowed("203.0.113.9")
+
+
+def test_out_of_scope_names_are_never_resolved(monkeypatch):
+    looked_up = []
+    monkeypatch.setattr(programs, "_resolve", lambda host: looked_up.append(host) or ())
+    allowed, _ = _program(exclusions=["10.0.0.0/8"]).allows("https://intranet.other-company.test/")
+    assert not allowed and looked_up == []
+
+
+@pytest.mark.parametrize("bad", ["10.0.0.0/33", "10.0.0/8", "[2001:db8::]/200"])
+def test_malformed_ranges_are_rejected_not_shrunk(bad):
+    with pytest.raises(ProgramError):
+        _program(exclusions=[bad])
+
+
+def test_malformed_range_in_an_import_is_unrepresentable():
+    from sentinel_dast.core.scope_import import ScopeAsset, classify
+
+    scope = classify([ScopeAsset("*.example.com", "WILDCARD"), ScopeAsset("10.0.0.0/33", "CIDR", in_scope=False)])
+    assert scope.exclusions == [] and scope.unrepresented_exclusions
+
+
+async def test_connector_resolver_drops_excluded_addresses():
+    from sentinel_dast.core.config import NetworkConfig
+    from sentinel_dast.core.http_client import HTTPClient, _AddressFilteringResolver
+
+    class Inner:
+        async def resolve(self, host, port=0, family=0):
+            return [{"host": "10.9.9.9", "port": port}, {"host": "203.0.113.4", "port": port}]
+
+        async def close(self):
+            return None
+
+    client = HTTPClient(NetworkConfig())
+    resolver = _AddressFilteringResolver(client)
+    resolver._inner = Inner()
+    assert len(await resolver.resolve("api.example.com", 443)) == 2
+    program = _program(exclusions=["10.0.0.0/8"])
+    client.restrict_addresses(program.address_allowed)
+    assert [r["host"] for r in await resolver.resolve("api.example.com", 443)] == ["203.0.113.4"]
+    client.restrict_addresses(lambda ip: False)
+    with pytest.raises(OSError):
+        await resolver.resolve("api.example.com", 443)

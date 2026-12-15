@@ -4,12 +4,15 @@ Advanced HTTPClient with connection pooling, rate limiting, and robust retry mec
 
 import asyncio
 import logging
+import socket
 import time
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
 import aiohttp
+from aiohttp.abc import AbstractResolver
+from aiohttp.resolver import DefaultResolver
 
 from .config import NetworkConfig
 
@@ -109,6 +112,43 @@ def throttled_reason(response: Any) -> str | None:
     return None
 
 
+class _AddressFilteringResolver(AbstractResolver):
+    """DNS resolver that drops addresses the scope excludes, at connection time.
+
+    A host check before the request is not enough against DNS rebinding: the
+    name can resolve differently when the connection is made. Filtering what
+    the connector actually connects to closes that gap. With no filter set it
+    passes results through. Not consulted for IP literals (checked by scope)
+    or when an upstream proxy resolves the target.
+    """
+
+    def __init__(self, owner: "HTTPClient") -> None:
+        self._owner = owner
+        self._inner: AbstractResolver | None = None
+
+    async def resolve(self, host: str, port: int = 0, family: int = socket.AF_INET) -> list[dict[str, Any]]:
+        if self._inner is None:
+            self._inner = DefaultResolver()
+        results = await self._inner.resolve(host, port, family)
+        check = self._owner._address_filter
+        if check is None:
+            return list(results)
+        allowed = []
+        for result in results:
+            try:
+                if check(str(result["host"])):
+                    allowed.append(result)
+            except Exception:  # noqa: BLE001 - a broken filter fails closed
+                continue
+        if not allowed:
+            raise OSError(f"every address of {host} is outside the allowed ranges")
+        return allowed
+
+    async def close(self) -> None:
+        if self._inner is not None:
+            await self._inner.close()
+
+
 class RateLimiter:
     """Rate limiter for HTTP requests using a leaky bucket approach."""
 
@@ -146,6 +186,8 @@ class HTTPClient:
         # Optional extra gate on top of host/domain scope, e.g. a bug bounty
         # program's exclusions. Receives a lowercase hostname.
         self._scope_filter: Callable[[str], bool] | None = None
+        # Predicate over resolved IP addresses, applied by the connector's resolver.
+        self._address_filter: Callable[[str], bool] | None = None
         self._blocked_hosts: set[str] = set()
         # The www/apex twin of the target, admitted once the target redirects to it.
         self._alias_hosts: set[str] = set()
@@ -200,6 +242,10 @@ class HTTPClient:
         excludes, and the exclusion has to stop traffic, not just findings.
         """
         self._scope_filter = host_filter
+
+    def restrict_addresses(self, address_filter: Callable[[str], bool] | None) -> None:
+        """Refuse connections to resolved addresses the predicate rejects (excluded CIDR ranges)."""
+        self._address_filter = address_filter
 
     def is_in_scope(self, url: str) -> bool:
         """True when a request to ``url`` is allowed by the bound scope."""
@@ -267,6 +313,7 @@ class HTTPClient:
         twin._scope_host = self._scope_host
         twin._scope_domains = list(self._scope_domains)
         twin._scope_filter = self._scope_filter
+        twin._address_filter = self._address_filter
         twin._alias_hosts = set(self._alias_hosts)
         twin.set_auth_headers(headers, cookies)
         return twin
@@ -278,7 +325,7 @@ class HTTPClient:
     async def start(self):
         """Initialize the async session with optimized settings."""
         if self.session is None:
-            connector = aiohttp.TCPConnector(**self.connector_settings)
+            connector = aiohttp.TCPConnector(resolver=_AddressFilteringResolver(self), **self.connector_settings)
             timeout = aiohttp.ClientTimeout(total=self.config.timeout)
 
             # Base headers - will be overridden per request in stealth mode
@@ -313,8 +360,6 @@ class HTTPClient:
 
         if self.session is None:
             await self.start()
-
-        await self.rate_limiter.wait()
 
         kwargs.setdefault("allow_redirects", True)
         kwargs.setdefault("max_redirects", self.config.max_redirects)
@@ -392,6 +437,9 @@ class HTTPClient:
 
         hop = 0
         while True:
+            # Every request on the wire waits its turn: retries and redirect hops
+            # included, so a program's rate ceiling covers all of them.
+            await self.rate_limiter.wait()
             async with self.session.request(current_method, current_url, allow_redirects=False, **opts) as response:
                 # Read now so the connection returns to the pool; the body stays cached.
                 await response.read()

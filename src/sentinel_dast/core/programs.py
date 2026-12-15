@@ -29,8 +29,8 @@ import ipaddress
 import logging
 import re
 import socket
+import time
 from dataclasses import dataclass, field
-from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -70,7 +70,7 @@ def _network(value: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None
 
 def _address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
     try:
-        return ipaddress.ip_address(host.strip("[]"))
+        return _canonical(ipaddress.ip_address(host.strip("[]")))
     except ValueError:
         return None
 
@@ -88,14 +88,50 @@ def _target_host(target: str) -> str:
     return _clean_host(text)
 
 
-@lru_cache(maxsize=2048)
+_RESOLVE_TTL = 60.0
+_RESOLVE_MAX = 2048
+_resolve_cache: dict[str, tuple[float, tuple[str, ...]]] = {}
+
+
 def _resolve(host: str) -> tuple[str, ...]:
-    """Every address a hostname resolves to (cached for the run); empty on failure."""
+    """Every address a hostname resolves to, cached for a minute; empty on failure.
+
+    This is the pre-flight check. The HTTP client's resolver applies the same
+    ranges at connection time, so a name that re-resolves later is still caught.
+    """
+    now = time.monotonic()
+    cached = _resolve_cache.get(host)
+    if cached and cached[0] > now:
+        return cached[1]
     try:
         infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+        addresses = tuple(dict.fromkeys(str(info[4][0]) for info in infos))
     except (OSError, UnicodeError):
-        return ()
-    return tuple(dict.fromkeys(str(info[4][0]) for info in infos))
+        addresses = ()
+    if len(_resolve_cache) >= _RESOLVE_MAX:
+        _resolve_cache.clear()
+    _resolve_cache[host] = (now + _RESOLVE_TTL, addresses)
+    return addresses
+
+
+def _canonical(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    """The IPv4 address an IPv6 form embeds (::ffff:a.b.c.d, 6to4, Teredo), else the address itself."""
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return ip.ipv4_mapped
+        if ip.sixtofour is not None:
+            return ip.sixtofour
+        if ip.teredo is not None:
+            return ip.teredo[1]
+    return ip
+
+
+_RANGE_LIKE_RE = re.compile(r"^\s*\[?[0-9a-fA-F:.]+\]?/")
+
+
+def _looks_like_range(value: str) -> bool:
+    """An address followed by '/': meant as CIDR, so it must parse as one."""
+    return bool(_RANGE_LIKE_RE.match(str(value)))
 
 
 def _valid_host(value: str) -> bool:
@@ -186,30 +222,36 @@ class Program:
         """
         Return ``(in_scope, reason)`` for a URL or hostname.
 
-        Exclusions are checked first: programs routinely exclude a host that a
-        wildcard would otherwise cover, and the exclusion is what counts.
+        Exclusions win over a wildcard that covers the same host. Excluded CIDR
+        ranges are checked last, and only for a host already in scope, so a name
+        outside the program is never looked up.
         """
         host = _target_host(target)
         if not host:
             return False, "target has no host"
 
-        excluded_ranges = [n for n in (_network(e) for e in self.exclusions) if n is not None]
         for pattern in self.exclusions:
             if _network(pattern) is None and host_matches(pattern, host):
                 return False, f"{host} is explicitly excluded by the program ({pattern})"
+
         address = _address(host)
-        if excluded_ranges:
+        in_scope, reason = self._scope_match(host, address)
+        if not in_scope:
+            return False, reason
+
+        if self.excluded_ranges():
             # A hostname is checked by what it resolves to. If it does not resolve,
             # the request could not be sent anyway, and refusing is the safe answer.
             addresses = [str(address)] if address is not None else list(_resolve(host))
             if not addresses:
                 return False, f"{host} does not resolve, so the program's excluded ranges cannot be checked"
-            for value in addresses:
-                ip = ipaddress.ip_address(value)
-                for network in excluded_ranges:
-                    if ip in network:
-                        return False, f"{host} ({value}) is inside the excluded range {network}"
+            if not all(self.address_allowed(value) for value in addresses):
+                return False, f"{host} resolves into a range the program excludes"
+        return True, reason
 
+    def _scope_match(
+        self, host: str, address: ipaddress.IPv4Address | ipaddress.IPv6Address | None
+    ) -> tuple[bool, str]:
         for pattern in self.scope.wildcards:
             if host_matches(pattern, host):
                 return True, f"{host} matches wildcard {pattern}"
@@ -224,10 +266,20 @@ class Program:
         for url in self.scope.urls:
             if _clean_host(url) == host:
                 return True, f"{host} is a listed URL host"
-
         if self.scope.is_empty:
             return False, "program defines no scope"
         return False, f"{host} is outside the program scope"
+
+    def excluded_ranges(self) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+        return [n for n in (_network(e) for e in self.exclusions) if n is not None]
+
+    def address_allowed(self, value: str) -> bool:
+        """False when an IP address (any IPv6 form of an IPv4 one included) is in an excluded range."""
+        try:
+            ip = _canonical(ipaddress.ip_address(str(value).split("%", 1)[0]))
+        except ValueError:
+            return False
+        return not any(ip.version == net.version and ip in net for net in self.excluded_ranges())
 
     def scope_domains_for_scanner(self) -> list[str]:
         """Extra domains the HTTP client may follow, in its ``*.example.com`` form."""
@@ -243,7 +295,7 @@ class Program:
 
     def is_excluded(self, target: str) -> bool:
         allowed, reason = self.allows(target)
-        return not allowed and ("excluded" in reason or "does not resolve" in reason)
+        return not allowed and ("exclude" in reason or "does not resolve" in reason)
 
     # ── Serialisation ───────────────────────────────────────────────
     def to_dict(self) -> dict[str, Any]:
@@ -348,6 +400,9 @@ def program_from_dict(raw: dict[str, Any], *, source_path: str = "") -> Program:
         if not str(entry).strip():
             continue
         network = _network(str(entry))
+        if network is None and _looks_like_range(str(entry)):
+            # "10.0.0.0/33" must not shrink to the single address 10.0.0.0.
+            raise ProgramError(f"invalid CIDR range in exclusions: {entry!r}")
         # CIDR ranges and addresses are kept as written by ipaddress; hosts are
         # normalised (which would otherwise cut "10.0.0.0/8" to "10.0.0.0").
         exclusions.append(str(network) if network is not None else _clean_host(entry))

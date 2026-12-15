@@ -242,13 +242,17 @@ def program_scan(program_id, target, profile, crawl, output, out_file):
 
     config = Config()
     if program.rate_limit:
-        # The program's ceiling wins over a faster default, never the other way.
-        config.network.rate_limit = min(config.network.rate_limit, program.rate_limit)
+        # The program's ceiling wins over a faster default (0 means unlimited),
+        # never the other way.
+        current = config.network.rate_limit
+        config.network.rate_limit = program.rate_limit if current <= 0 else min(current, program.rate_limit)
     engine = ScannerEngine(config, auth_headers=program.required_headers or None)
     engine.scope_domains = program.scope_domains_for_scanner()
     # Exclusions must stop traffic, not only findings: every request and
     # redirect hop is re-checked against the program before it is sent.
     engine.scope_filter = lambda host: program.allows(host)[0]
+    if program.excluded_ranges():
+        engine.address_filter = program.address_allowed
 
     try:
         results = asyncio.run(engine.scan_target(target, modules, crawl=crawl))

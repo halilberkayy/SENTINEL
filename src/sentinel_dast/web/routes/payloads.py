@@ -3,6 +3,7 @@
 import logging
 
 from fastapi import APIRouter, HTTPException
+from starlette.concurrency import run_in_threadpool
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +46,8 @@ async def check_program_scope(program_id: str, target: str):
         program = ProgramStore().load(program_id)
     except ProgramError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    allowed, reason = program.allows(target)
+    # allows() may resolve the host (excluded CIDR ranges): keep it off the event loop.
+    allowed, reason = await run_in_threadpool(program.allows, target)
     return {"program": program.id, "target": target, "in_scope": allowed, "reason": reason}
 
 

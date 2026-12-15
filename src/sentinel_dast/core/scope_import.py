@@ -30,7 +30,7 @@ from typing import Any
 
 import aiohttp
 
-from .programs import Program, _clean_host, _network, _valid_host, program_from_dict
+from .programs import Program, _clean_host, _looks_like_range, _network, _valid_host, program_from_dict
 
 HACKERONE_API = "https://api.hackerone.com/v1"
 PAGE_SIZE = 100
@@ -74,7 +74,8 @@ def _truthy(value: Any) -> bool:
 def _place(scope: ImportedScope, raw: str, kind: str, asset: ScopeAsset) -> None:
     network = _network(raw)
     host = str(network) if network is not None else _clean_host(raw)
-    representable = network is not None or _valid_host(host)
+    # "10.0.0.0/33" is meant as a range: never let it fall back to one address.
+    representable = network is not None or (not _looks_like_range(raw) and _valid_host(host))
     # Exclusions first and whatever the asset type: dropping one would widen the
     # scope a wildcard grants, so one that cannot be represented is reported.
     if not asset.in_scope:
