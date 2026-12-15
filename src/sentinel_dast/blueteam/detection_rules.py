@@ -155,19 +155,30 @@ _CATEGORY_SIGMA_TEMPLATES: dict[str, dict[str, Any]] = {
 }
 
 
+_PERCENT_ESCAPE_RE = re.compile(r"%[0-9a-fA-F]{2}")
+
+
 def sigma_keywords(template: dict[str, Any]) -> list[str]:
-    """Each keyword as written and percent-encoded.
+    """Each keyword as written and percent-encoded, with upper- and lower-case escapes.
 
     nginx and Apache log the request URI as the client sent it, so ``{{`` shows
-    up as ``%7B%7B`` in a raw log. Sigma ``contains`` is case-insensitive, which
-    covers ``%7b`` against ``%7B``.
+    up as ``%7B%7B`` in a raw log. Sigma ``contains`` is case-insensitive on
+    paper, but backends that compile it to a wildcard over a keyword field (the
+    Elasticsearch Lucene backend does) match case-sensitively, and clients differ
+    on ``%0D`` against ``%0d``: both spellings are listed.
     """
     seen: dict[str, None] = {}
     for keyword in template["keywords"]:
-        seen.setdefault(keyword, None)
-        seen.setdefault(quote(keyword, safe=""), None)
-        seen.setdefault(quote(keyword, safe="=."), None)  # value encoded, separator not
-        seen.setdefault(quote(keyword, safe="/:=."), None)
+        for form in (
+            keyword,
+            quote(keyword, safe=""),
+            quote(keyword, safe="=."),  # value encoded, separator not
+            quote(keyword, safe="/:=."),
+        ):
+            seen.setdefault(form, None)
+            if "%" in form:
+                seen.setdefault(_PERCENT_ESCAPE_RE.sub(lambda m: m.group(0).upper(), form), None)
+                seen.setdefault(_PERCENT_ESCAPE_RE.sub(lambda m: m.group(0).lower(), form), None)
     return list(seen)
 
 

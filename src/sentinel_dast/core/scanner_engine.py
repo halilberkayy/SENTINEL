@@ -559,16 +559,17 @@ class ScannerEngine:
 
     async def _run_module(self, module_id: str, url: str, progress_callback: Callable | None) -> ScanResult:
         """Run an individual module with timing and error isolation."""
-        if self.address_filter is not None and module_id in OWN_CONNECTION_MODULES:
+        if (self.scope_filter is not None or self.address_filter is not None) and module_id in OWN_CONNECTION_MODULES:
             # These modules resolve and connect on their own (raw sockets or an
-            # external tool), so the HTTP client's address filter never sees
-            # their connections. With excluded ranges in force, refuse them.
+            # external tool): the program's host exclusions, excluded ranges,
+            # redirect checks and rate ceiling all live in the shared HTTP
+            # client and never see their traffic. A program-bound scan skips them.
             return ScanResult(
                 module_name=module_id,
                 status="Skipped",
                 details=(
-                    "Skipped: the program excludes IP ranges, and this module opens its own connections, "
-                    "which the range check at connection time does not cover."
+                    "Skipped in a program scan: this module opens its own connections, so the program's "
+                    "exclusions, redirect checks and rate limit cannot be applied to it."
                 ),
                 risk_level="info",
             )

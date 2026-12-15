@@ -136,4 +136,14 @@ async def test_own_connection_modules_are_skipped_when_ranges_are_excluded():
     engine.address_filter = _program(exclusions=["10.0.0.0/8"]).address_allowed
     for module_id in sorted(OWN_CONNECTION_MODULES):
         result = await engine._run_module(module_id, "https://api.example.com/", None)
-        assert result.status == "Skipped" and "excludes IP ranges" in result.details
+        assert result.status == "Skipped" and "program scan" in result.details
+
+
+async def test_own_connection_modules_are_skipped_in_any_program_scan():
+    from sentinel_dast.core.config import Config
+    from sentinel_dast.core.scanner_engine import ScannerEngine
+
+    engine = ScannerEngine(Config())
+    engine.scope_filter = lambda host: True
+    result = await engine._run_module("nuclei_scanner", "https://api.example.com/", None)
+    assert result.status == "Skipped"

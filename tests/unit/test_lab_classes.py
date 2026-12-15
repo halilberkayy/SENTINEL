@@ -126,3 +126,10 @@ def test_purple_sample_request_is_the_logged_line():
     finding = {"title": "NoSQL Injection", "type": "nosql_injection", "evidence": {"payload": '{"$ne": null}'}}
     result = evaluate_detection([finding], _clf(path)).to_dict()["results"][0]
     assert result["sample_request"] == path
+
+
+def test_sigma_keywords_carry_both_escape_spellings():
+    keywords = sigma_keywords(_CATEGORY_SIGMA_TEMPLATES["crlf"])
+    assert {"%0d", "%0D", "%0a", "%0A"} <= set(keywords)
+    assert "%7B%7B" in sigma_keywords(_CATEGORY_SIGMA_TEMPLATES["ssti"])
+    assert "%7b%7b" in sigma_keywords(_CATEGORY_SIGMA_TEMPLATES["ssti"])

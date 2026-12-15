@@ -79,7 +79,7 @@ jobs:
   benchmark:
     name: Detection benchmark (lab)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v7
@@ -100,11 +100,18 @@ jobs:
         run: >
           python scripts/waf_live_check.py --bench-json benchmark.json
           --json waf.json --markdown waf.md --min-blocked 0.9
+      - name: Export to a real Elasticsearch and run the Sigma rules there
+        # Findings go through export_findings into a data stream; the Sigma rules
+        # are compiled by pySigma and queried against the lab's raw access log.
+        run: |
+          pip install "pysigma==1.5.1" "pysigma-backend-elasticsearch==2.1.1"
+          python scripts/siem_live_check.py --bench-json benchmark.json --json siem.json --markdown siem.md --min-detected 0.9
       - name: Publish the tables
         if: always()
         run: |
           test -f benchmark.md && cat benchmark.md >> "$GITHUB_STEP_SUMMARY" || true
           test -f waf.md && cat waf.md >> "$GITHUB_STEP_SUMMARY" || true
+          test -f siem.md && cat siem.md >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -114,6 +121,8 @@ jobs:
             benchmark.md
             waf.json
             waf.md
+            siem.json
+            siem.md
 
   security:
     name: Security scan (advisory)

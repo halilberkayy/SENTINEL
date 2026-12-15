@@ -119,8 +119,10 @@ def _sigma_hit(path: str, category: str | None) -> bool:
     """Emulate the generated rule: ``cs-uri-query|contains`` over its keywords (Sigma is case-insensitive)."""
     if category is None or category not in _CATEGORY_SIGMA_TEMPLATES:
         return False
-    lowered = path.lower()
-    return any(kw.lower() in lowered for kw in sigma_keywords(_CATEGORY_SIGMA_TEMPLATES[category]))
+    # Case-sensitive, like the Elasticsearch Lucene backend's keyword wildcards
+    # (verified with scripts/siem_live_check.py); the keyword list carries both
+    # spellings of each percent escape.
+    return any(kw in path for kw in sigma_keywords(_CATEGORY_SIGMA_TEMPLATES[category]))
 
 
 def _modsec_hit(path: str, category: str | None) -> bool:

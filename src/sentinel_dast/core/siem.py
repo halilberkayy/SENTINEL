@@ -64,7 +64,7 @@ def build_events(results: Any, target: str, scan_id: str | None = None) -> list[
                         "category": ["vulnerability"],
                         "type": ["info"],
                         "module": "sentinel",
-                        "dataset": "sentinel.finding",
+                        "dataset": "sentinel.findings",  # matches the default data stream
                         "severity": SEVERITY_NUMBER.get(severity, 0),
                     },
                     "vulnerability": {
