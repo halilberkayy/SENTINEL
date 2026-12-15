@@ -103,15 +103,15 @@ def test_hackerone_csv():
     assert scope.urls == ["https://app.example.com/api/v2"]
     assert scope.domains == ["a.example.com", "b.example.com"]
     assert scope.exclusions == ["legacy.example.com"]
-    assert scope.untestable == ["10.0.0.0/8 (CIDR)"]
+    assert scope.ips == ["10.0.0.0/8"] and scope.untestable == []
 
 
 def test_text_list_for_platforms_without_an_api():
     text = "# Bugcrowd targets\n*.example.org\nwww.example.org\n- admin.example.org  # out of scope\n192.0.2.10\n10.1.0.0/16\n"
     scope = classify(assets_from_text(text))
     assert scope.wildcards == ["*.example.org"] and scope.domains == ["www.example.org"]
-    assert scope.exclusions == ["admin.example.org"] and scope.ips == ["192.0.2.10"]
-    assert scope.untestable == ["10.1.0.0/16 (unknown type)"], "a CIDR must not shrink to one address"
+    assert scope.exclusions == ["admin.example.org"]
+    assert scope.ips == ["192.0.2.10/32", "10.1.0.0/16"], "a CIDR must not shrink to one address"
 
 
 def test_nothing_testable_is_refused():
@@ -167,11 +167,18 @@ def test_out_of_scope_assets_of_any_type_become_exclusions():
 def test_unrepresentable_exclusion_refuses_the_import():
     from sentinel_dast.core.scope_import import ScopeImportError
 
-    assets = [ScopeAsset("*.example.com", "WILDCARD"), ScopeAsset("10.0.0.0/8", "CIDR", in_scope=False)]
-    with pytest.raises(ScopeImportError, match="10.0.0.0/8"):
+    assets = [ScopeAsset("*.example.com", "WILDCARD"), ScopeAsset("Acme corporate VPN", "OTHER", in_scope=False)]
+    with pytest.raises(ScopeImportError, match="Acme corporate VPN"):
         program_from_import("acme", "Acme", "hackerone", assets)
     program = program_from_import("acme", "Acme", "hackerone", assets, allow_unrepresented_exclusions=True)
-    assert "OUT OF SCOPE but not enforced" in program.notes and "10.0.0.0/8" in program.notes
+    assert "OUT OF SCOPE but not enforced" in program.notes and "Acme corporate VPN" in program.notes
+
+
+def test_cidr_exclusion_is_now_enforced():
+    assets = [ScopeAsset("*.example.com", "WILDCARD"), ScopeAsset("10.0.0.0/8", "CIDR", in_scope=False)]
+    program = program_from_import("acme", "Acme", "hackerone", assets)
+    assert program.exclusions == ["10.0.0.0/8"]
+    assert not program.allows("http://10.2.3.4/")[0]
 
 
 def test_cli_refuses_lossy_import(tmp_path, monkeypatch):
@@ -180,7 +187,36 @@ def test_cli_refuses_lossy_import(tmp_path, monkeypatch):
     from sentinel_dast.cli.program_cli import program_cli
 
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "t.txt").write_text("*.example.org\n- 192.0.2.0/24\n")
+    (tmp_path / "t.txt").write_text("*.example.org\n- Acme corporate VPN\n")
     outcome = CliRunner().invoke(program_cli, ["import-scope", "--id", "x1", "--file", "t.txt"])
     assert outcome.exit_code == 1 and "widen" in outcome.output
     assert not (tmp_path / "config" / "programs" / "x1.yml").exists()
+
+
+def test_rules_are_read_from_a_brief():
+    from sentinel_dast.core.scope_import import rules_from_text
+
+    brief = (
+        "Please keep automated testing under 5 requests per second.\n"
+        "Never exceed 120 requests/minute on the login endpoint.\n"
+        "Add the header X-Bug-Bounty: <your hackerone username> to every request.\n"
+        "Also send X-Program-Id: acme-2026.\n"
+    )
+    rules = rules_from_text(brief)
+    assert rules.rate_limit == 2.0  # 120/min is the stricter figure
+    assert rules.headers == {"X-Program-Id": "acme-2026"}
+    assert rules.header_templates == {"X-Bug-Bounty": "<your hackerone username>"}
+
+
+def test_import_applies_rules_and_scan_caps_the_rate(tmp_path, monkeypatch):
+    from click.testing import CliRunner
+
+    from sentinel_dast.cli.program_cli import program_cli
+    from sentinel_dast.core.programs import ProgramStore
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "t.txt").write_text("*.example.org\n# max 3 req/s, send X-Test-Run: sentinel\n")
+    outcome = CliRunner().invoke(program_cli, ["import-scope", "--id", "r1", "--file", "t.txt"])
+    assert outcome.exit_code == 0, outcome.output
+    program = ProgramStore().load("r1")
+    assert program.rate_limit == 3.0 and program.required_headers == {"X-Test-Run": "sentinel"}

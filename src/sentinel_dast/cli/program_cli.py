@@ -233,13 +233,18 @@ def program_scan(program_id, target, profile, crawl, output, out_file):
             f"[cyan]Program:[/cyan] {program.name}\n"
             f"[cyan]Target:[/cyan] {target} [dim]({reason})[/dim]\n"
             f"[cyan]Profile:[/cyan] {profile} ({len(modules)} modules)\n"
-            f"[cyan]Required headers:[/cyan] {', '.join(program.required_headers) or 'none'}",
+            f"[cyan]Required headers:[/cyan] {', '.join(program.required_headers) or 'none'}\n"
+            f"[cyan]Program rate limit:[/cyan] {f'{program.rate_limit:g} req/s' if program.rate_limit else 'none stated'}",
             title="SCOPE-LOCKED SCAN",
             border_style="cyan",
         )
     )
 
-    engine = ScannerEngine(Config(), auth_headers=program.required_headers or None)
+    config = Config()
+    if program.rate_limit:
+        # The program's ceiling wins over a faster default, never the other way.
+        config.network.rate_limit = min(config.network.rate_limit, program.rate_limit)
+    engine = ScannerEngine(config, auth_headers=program.required_headers or None)
     engine.scope_domains = program.scope_domains_for_scanner()
     # Exclusions must stop traffic, not only findings: every request and
     # redirect hop is re-checked against the program before it is sent.
@@ -327,6 +332,11 @@ __all__ = ["program_cli"]
 @click.option("--url", "program_url", default="", help="Program page URL")
 @click.option("--force", is_flag=True, help="Overwrite an existing program with this id")
 @click.option(
+    "--brief",
+    type=click.Path(exists=True, dir_okay=False),
+    help="Program brief or policy text; its rate limit and required X- headers are read.",
+)
+@click.option(
     "--allow-unrepresented-exclusions",
     is_flag=True,
     help="Import even when some out-of-scope assets (CIDR ranges, non-host ids) cannot be enforced.",
@@ -340,6 +350,7 @@ def program_import_scope(
     program_url: str,
     force: bool,
     allow_unrepresented_exclusions: bool,
+    brief: str | None,
 ) -> None:
     """Create a program from the platform's scope instead of typing it in.
 
@@ -356,6 +367,7 @@ def program_import_scope(
         program_from_import,
     )
 
+    rules_text = ""
     if bool(handle) == bool(scope_file):
         raise click.UsageError("Give exactly one of --handle or --file.")
     store = ProgramStore()
@@ -378,7 +390,14 @@ def program_import_scope(
         with open(str(scope_file), encoding="utf-8") as handle_file:
             text = handle_file.read()
         first_line = text.splitlines()[0].lower() if text.strip() else ""
-        assets = assets_from_hackerone_csv(text) if "asset_type" in first_line else assets_from_text(text)
+        if "asset_type" in first_line:
+            assets = assets_from_hackerone_csv(text)
+        else:
+            assets = assets_from_text(text)
+            rules_text = text  # a pasted brief carries its rules next to the targets
+    if brief:
+        with open(str(brief), encoding="utf-8") as brief_file:
+            rules_text += "\n" + brief_file.read(1_000_000)
 
     try:
         program = program_from_import(
@@ -388,6 +407,7 @@ def program_import_scope(
             assets,
             url=program_url,
             allow_unrepresented_exclusions=allow_unrepresented_exclusions,
+            rules_text=rules_text,
         )
     except (ProgramError, ScopeImportError) as exc:
         console.print(f"[red]Imported scope is not usable: {exc}[/red]")

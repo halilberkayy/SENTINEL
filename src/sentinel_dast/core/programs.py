@@ -25,9 +25,12 @@ Files live at ``config/programs/<id>.yml``. The format is intentionally small:
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import re
+import socket
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -54,6 +57,47 @@ def _clean_host(value: str) -> str:
     return text.rstrip(".")
 
 
+def _network(value: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None:
+    """A CIDR range or single address (``10.0.0.0/8``, ``192.0.2.7``, ``2001:db8::/32``), else None."""
+    text = str(value).strip()
+    if "/" not in text and not _IP_RE.match(text) and ":" not in text:
+        return None
+    try:
+        return ipaddress.ip_network(text, strict=False)
+    except ValueError:
+        return None
+
+
+def _address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        return ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return None
+
+
+def _target_host(target: str) -> str:
+    """Host of a URL or bare host, keeping IPv6 literals intact."""
+    text = str(target).strip()
+    if "://" in text:
+        parsed = urlparse(text)
+        return (parsed.hostname or "").lower().rstrip(".")
+    if text.startswith("[") and "]" in text:
+        return text[1 : text.index("]")].lower()
+    if _address(text) is not None:
+        return text.lower()
+    return _clean_host(text)
+
+
+@lru_cache(maxsize=2048)
+def _resolve(host: str) -> tuple[str, ...]:
+    """Every address a hostname resolves to (cached for the run); empty on failure."""
+    try:
+        infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+    except (OSError, UnicodeError):
+        return ()
+    return tuple(dict.fromkeys(str(info[4][0]) for info in infos))
+
+
 def _valid_host(value: str) -> bool:
     if not value or " " in value:
         return False
@@ -76,7 +120,7 @@ class Scope:
             domains=sorted({_clean_host(d) for d in self.domains if d}),
             wildcards=sorted({_clean_host(w) for w in self.wildcards if w}),
             urls=sorted({u.strip() for u in self.urls if u.strip()}),
-            ips=sorted({i.strip() for i in self.ips if i.strip()}),
+            ips=sorted({str(_network(i) or i).strip() for i in self.ips if str(i).strip()}),
         )
 
     @property
@@ -132,6 +176,8 @@ class Program:
     scope: Scope = field(default_factory=Scope)
     exclusions: list[str] = field(default_factory=list)
     required_headers: dict[str, str] = field(default_factory=dict)
+    # The program's request ceiling in requests per second (0: none stated).
+    rate_limit: float = 0.0
     notes: str = ""
     source_path: str = ""
 
@@ -143,13 +189,26 @@ class Program:
         Exclusions are checked first: programs routinely exclude a host that a
         wildcard would otherwise cover, and the exclusion is what counts.
         """
-        host = _clean_host(target)
+        host = _target_host(target)
         if not host:
             return False, "target has no host"
 
+        excluded_ranges = [n for n in (_network(e) for e in self.exclusions) if n is not None]
         for pattern in self.exclusions:
-            if host_matches(pattern, host):
+            if _network(pattern) is None and host_matches(pattern, host):
                 return False, f"{host} is explicitly excluded by the program ({pattern})"
+        address = _address(host)
+        if excluded_ranges:
+            # A hostname is checked by what it resolves to. If it does not resolve,
+            # the request could not be sent anyway, and refusing is the safe answer.
+            addresses = [str(address)] if address is not None else list(_resolve(host))
+            if not addresses:
+                return False, f"{host} does not resolve, so the program's excluded ranges cannot be checked"
+            for value in addresses:
+                ip = ipaddress.ip_address(value)
+                for network in excluded_ranges:
+                    if ip in network:
+                        return False, f"{host} ({value}) is inside the excluded range {network}"
 
         for pattern in self.scope.wildcards:
             if host_matches(pattern, host):
@@ -157,9 +216,11 @@ class Program:
         for domain in self.scope.domains:
             if host_matches(domain, host):
                 return True, f"{host} matches domain {domain}"
-        for ip in self.scope.ips:
-            if host == ip:
-                return True, f"{host} is a listed IP"
+        if address is not None:
+            for entry in self.scope.ips:
+                network = _network(entry)
+                if network is not None and address in network:
+                    return True, f"{host} is inside the listed range {entry}"
         for url in self.scope.urls:
             if _clean_host(url) == host:
                 return True, f"{host} is a listed URL host"
@@ -181,8 +242,8 @@ class Program:
         return list(dict.fromkeys(extra))
 
     def is_excluded(self, target: str) -> bool:
-        host = _clean_host(target)
-        return any(host_matches(pattern, host) for pattern in self.exclusions)
+        allowed, reason = self.allows(target)
+        return not allowed and ("excluded" in reason or "does not resolve" in reason)
 
     # ── Serialisation ───────────────────────────────────────────────
     def to_dict(self) -> dict[str, Any]:
@@ -196,6 +257,7 @@ class Program:
             "scope": self.scope.to_dict(),
             "exclusions": list(self.exclusions),
             "required_headers": dict(self.required_headers),
+            "rate_limit": self.rate_limit,
             "notes": self.notes,
             "source_path": self.source_path,
         }
@@ -216,6 +278,8 @@ class Program:
             payload["exclusions"] = list(self.exclusions)
         if self.required_headers:
             payload["required_headers"] = dict(self.required_headers)
+        if self.rate_limit:
+            payload["rate_limit"] = self.rate_limit
         if self.notes:
             payload["notes"] = self.notes
         return payload
@@ -255,8 +319,8 @@ def program_from_dict(raw: dict[str, Any], *, source_path: str = "") -> Program:
         if not _valid_host(item):
             raise ProgramError(f"invalid scope host {item!r}")
     for item in scope.ips:
-        if not _IP_RE.match(item):
-            raise ProgramError(f"invalid IP {item!r}")
+        if _network(item) is None:
+            raise ProgramError(f"invalid IP or CIDR range {item!r}")
     if scope.is_empty:
         raise ProgramError("program scope is empty: add domains, wildcards, urls or ips")
 
@@ -275,10 +339,20 @@ def program_from_dict(raw: dict[str, Any], *, source_path: str = "") -> Program:
     headers = raw.get("required_headers") or {}
     if not isinstance(headers, dict):
         raise ProgramError("'required_headers' must be a mapping")
+    rate_limit = _number(raw.get("rate_limit"))
+    if rate_limit < 0 or rate_limit > 1000:
+        raise ProgramError("'rate_limit' must be between 0 and 1000 requests per second")
 
-    exclusions = [_clean_host(e) for e in (raw.get("exclusions") or []) if str(e).strip()]
+    exclusions = []
+    for entry in raw.get("exclusions") or []:
+        if not str(entry).strip():
+            continue
+        network = _network(str(entry))
+        # CIDR ranges and addresses are kept as written by ipaddress; hosts are
+        # normalised (which would otherwise cut "10.0.0.0/8" to "10.0.0.0").
+        exclusions.append(str(network) if network is not None else _clean_host(entry))
     for pattern in exclusions:
-        if not _valid_host(pattern):
+        if _network(pattern) is None and not _valid_host(pattern):
             raise ProgramError(f"invalid exclusion {pattern!r}")
 
     return Program(
@@ -293,6 +367,7 @@ def program_from_dict(raw: dict[str, Any], *, source_path: str = "") -> Program:
         scope=scope,
         exclusions=sorted(set(exclusions)),
         required_headers={str(k): str(v) for k, v in headers.items() if k},
+        rate_limit=rate_limit,
         notes=str(raw.get("notes") or ""),
         source_path=source_path,
     )

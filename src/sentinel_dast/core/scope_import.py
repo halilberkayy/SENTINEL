@@ -30,15 +30,14 @@ from typing import Any
 
 import aiohttp
 
-from .programs import Program, _clean_host, _valid_host, program_from_dict
+from .programs import Program, _clean_host, _network, _valid_host, program_from_dict
 
 HACKERONE_API = "https://api.hackerone.com/v1"
 PAGE_SIZE = 100
 MAX_PAGES = 100
 _HOST_TYPES = {"url", "domain", "api", "website"}
 _WILDCARD_TYPES = {"wildcard"}
-_IP_TYPES = {"ip_address", "ip"}
-_CIDR_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}/\d{1,2}$")
+_IP_TYPES = {"ip_address", "ip", "cidr", "ip_range"}
 
 
 @dataclass
@@ -73,8 +72,9 @@ def _truthy(value: Any) -> bool:
 
 
 def _place(scope: ImportedScope, raw: str, kind: str, asset: ScopeAsset) -> None:
-    host = _clean_host(raw)
-    representable = not _CIDR_RE.match(raw) and _valid_host(host)
+    network = _network(raw)
+    host = str(network) if network is not None else _clean_host(raw)
+    representable = network is not None or _valid_host(host)
     # Exclusions first and whatever the asset type: dropping one would widen the
     # scope a wildcard grants, so one that cannot be represented is reported.
     if not asset.in_scope:
@@ -84,12 +84,10 @@ def _place(scope: ImportedScope, raw: str, kind: str, asset: ScopeAsset) -> None
             scope.unrepresented_exclusions.append(f"{raw} ({asset.asset_type or 'unknown type'})")
         return
     hostlike = kind in _HOST_TYPES | _WILDCARD_TYPES | _IP_TYPES or kind == ""
-    # _clean_host would cut "10.0.0.0/8" to the single address 10.0.0.0, so an
-    # in-scope range is listed as untestable rather than turned into the wrong scope.
     if not hostlike or not representable:
         scope.untestable.append(f"{raw} ({asset.asset_type or 'unknown type'})")
-    elif kind in _IP_TYPES or host.replace(".", "").isdigit():
-        scope.ips.append(host)
+    elif network is not None:
+        scope.ips.append(host)  # an address or a CIDR range, as ipaddress writes it
     elif kind in _WILDCARD_TYPES or host.startswith("*."):
         scope.wildcards.append(host)
     elif raw.lower().startswith(("http://", "https://")) and raw.split("://", 1)[1].rstrip("/").count("/"):
@@ -110,6 +108,44 @@ def classify(assets: Iterable[ScopeAsset]) -> ImportedScope:
     return scope
 
 
+_RATE_RE = re.compile(
+    r"(?i)\b(\d{1,4}(?:\.\d{1,3})?)\s{0,3}(?:requests?|reqs?|req)\s{0,3}(?:per|/|an?|each)?\s{0,3}"
+    r"(second|sec|s|minute|min|m)\b"
+)
+_RPS_RE = re.compile(r"(?i)\b(\d{1,4}(?:\.\d{1,3})?)\s{0,3}(rps|rpm)\b")
+_HEADER_RULE_RE = re.compile(r"\b(X-[A-Za-z0-9-]{1,60})\s{0,3}:\s{0,3}(<[^>\n]{1,80}>|[^\s,;\"'`]{1,120})")
+_PLACEHOLDER_RE = re.compile(r"[<>{}\[\]]|(?i:your|username|handle|h1user|researcher)")
+
+
+@dataclass
+class ProgramRules:
+    """Testing rules read from a program brief or scope instructions."""
+
+    rate_limit: float = 0.0  # the strictest requests-per-second figure found
+    headers: dict[str, str] = field(default_factory=dict)  # concrete values, applied
+    header_templates: dict[str, str] = field(default_factory=dict)  # placeholders, to fill in
+
+
+def rules_from_text(text: str) -> ProgramRules:
+    """Find a request-rate ceiling and required X- headers in free text."""
+    rules = ProgramRules()
+    rates: list[float] = []
+    for number, unit in _RATE_RE.findall(text or ""):
+        value = float(number)
+        rates.append(value / 60 if unit.lower().startswith("m") else value)
+    for number, unit in _RPS_RE.findall(text or ""):
+        value = float(number)
+        rates.append(value / 60 if unit.lower() == "rpm" else value)
+    rates = [r for r in rates if r > 0]
+    if rates:
+        rules.rate_limit = round(min(rates), 3)
+    for name, value in _HEADER_RULE_RE.findall(text or ""):
+        value = value.rstrip(".)")  # sentence punctuation is not part of the value
+        target = rules.header_templates if _PLACEHOLDER_RE.search(value) else rules.headers
+        target.setdefault(name, value)
+    return rules
+
+
 def program_from_import(
     program_id: str,
     name: str,
@@ -118,9 +154,19 @@ def program_from_import(
     *,
     url: str = "",
     allow_unrepresented_exclusions: bool = False,
+    rules_text: str = "",
 ) -> Program:
+    assets = list(assets)
     scope = classify(assets)
     notes = ["Imported scope. Check it against the program page before scanning."]
+    rules = rules_from_text("\n".join([rules_text, *(a.instruction for a in assets if a.instruction)]))
+    if rules.header_templates:
+        notes.append(
+            "Required header(s) need your value before scanning (add under required_headers): "
+            + "; ".join(f"{k}: {v}" for k, v in rules.header_templates.items())
+        )
+    if rules.rate_limit:
+        notes.append(f"Rate limit read from the brief: {rules.rate_limit:g} requests per second.")
     if scope.unrepresented_exclusions:
         if not allow_unrepresented_exclusions:
             raise ScopeImportError(
@@ -146,6 +192,8 @@ def program_from_import(
                 "ips": scope.ips,
             },
             "exclusions": scope.exclusions,
+            "required_headers": rules.headers,
+            "rate_limit": rules.rate_limit,
             "notes": "\n".join(notes),
         }
     )
