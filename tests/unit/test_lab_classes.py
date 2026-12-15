@@ -108,3 +108,14 @@ def test_lab_xxe_safe_twin_refuses_dtds(lab):
 
 def test_lab_ssrf_safe_twin_never_fetches(lab):
     assert "allow-list" in lab.get("/safe/fetch", params={"url": "file:///etc/hosts"}).text
+
+
+def test_modsecurity_rules_use_severities_the_engine_accepts():
+    from sentinel_dast.blueteam.detection_rules import _render_modsecurity_rule
+
+    allowed = {"EMERGENCY", "ALERT", "CRITICAL", "ERROR", "WARNING", "NOTICE", "INFO", "DEBUG"}
+    for key, template in _CATEGORY_SIGMA_TEMPLATES.items():
+        rule = _render_modsecurity_rule(key, template)
+        severity = re.search(r"severity:'([A-Z]+)'", rule).group(1)
+        assert severity in allowed, (key, severity)
+        assert rule.isascii(), key

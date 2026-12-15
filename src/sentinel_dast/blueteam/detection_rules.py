@@ -130,6 +130,20 @@ _CATEGORY_SIGMA_TEMPLATES: dict[str, dict[str, Any]] = {
         "modsec_rx": r"[\r\n]",
         "modsec_id": 950110,
     },
+    "xxe": {
+        "title": "SENTINEL — XML External Entity Declaration",
+        "mitre": ["attack.initial_access", "attack.t1190"],
+        "level": "high",
+        # XXE usually travels in a POST body, which access logs do not record:
+        # the Sigma rule only covers XML passed in the query string. The WAF
+        # rule reads the body.
+        "keywords": ["<!ENTITY", "<!DOCTYPE", "xi:include"],
+        # Any entity declaration: legitimate API bodies rarely declare one, and a
+        # bounded gap before SYSTEM would be bypassed by padding.
+        "modsec_rx": r"(?i:<!ENTITY\b|<xi:include\b)",
+        "modsec_targets": "REQUEST_BODY|ARGS",
+        "modsec_id": 950111,
+    },
     "cors": {
         "title": "SENTINEL — Suspicious Cross-Origin API Credential Access",
         "mitre": ["attack.collection", "attack.t1185"],
@@ -167,6 +181,8 @@ def _classify_finding_key(finding: dict[str, Any]) -> str | None:
         return "crlf"
     if any(k in blob for k in ("ssrf", "server-side request forgery", "cwe-918")):
         return "ssrf"
+    if any(k in blob for k in ("xxe", "xml external entit", "cwe-611")):
+        return "xxe"
     if any(k in blob for k in ("sql", "cwe-89")):
         return "sqli"
     if any(k in blob for k in ("xss", "cross-site scripting", "cwe-79")):
@@ -275,19 +291,28 @@ def validate_sigma_rule(rule_yaml: str) -> list[str]:
     return problems
 
 
+# ModSecurity accepts syslog severities only (EMERGENCY ... DEBUG, or 0-7);
+# "HIGH" or "MEDIUM" make the whole rules file fail to load.
+_MODSEC_SEVERITY = {"critical": "CRITICAL", "high": "ERROR", "medium": "WARNING", "low": "NOTICE"}
+
+
 def _render_modsecurity_rule(rule_key: str, template: dict[str, Any]) -> str:
+    severity = _MODSEC_SEVERITY.get(str(template["level"]).lower(), "WARNING")
+    # ASCII message: some log pipelines mangle UTF-8 in audit-log fields.
+    message = str(template["title"]).replace("—", "-").replace("'", "")
+    actions = f"id:{template['modsec_id']},phase:2,deny,status:403,log,msg:'{message}',severity:'{severity}'"
     if template.get("modsec_name_rx"):
         return (
             f"# SENTINEL Blue Team WAF Rule ({rule_key.upper()})\n"
             f'SecRule ARGS "@rx {template["modsec_rx"]}" \\\n'
-            f'    "id:{template["modsec_id"]},phase:2,deny,status:403,log,msg:\'{template["title"]}\','
-            f"severity:'{template['level'].upper()}',chain\"\n"
+            f'    "{actions},chain"\n'
             f'    SecRule MATCHED_VARS_NAMES "@rx {template["modsec_name_rx"]}"\n'
         )
+    targets = template.get("modsec_targets", "ARGS|ARGS_NAMES|REQUEST_URI")
     return (
         f"# SENTINEL Blue Team WAF Rule ({rule_key.upper()})\n"
-        f'SecRule ARGS|ARGS_NAMES|REQUEST_URI "@rx {template["modsec_rx"]}" \\\n'
-        f'    "id:{template["modsec_id"]},phase:2,deny,status:403,log,msg:\'{template["title"]}\',severity:\'{template["level"].upper()}\'"\n'
+        f'SecRule {targets} "@rx {template["modsec_rx"]}" \\\n'
+        f'    "{actions}"\n'
     )
 
 

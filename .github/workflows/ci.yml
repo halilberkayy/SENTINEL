@@ -94,9 +94,17 @@ jobs:
         run: >
           python scripts/benchmark.py --json benchmark.json --markdown benchmark.md
           --min-recall 0.85 --max-false-positives 0
-      - name: Publish the table
+      - name: Replay the proven payloads through real ModSecurity + OWASP CRS
+        # The generated rules must load in libmodsecurity v3 and block the attacks
+        # the lab proved; stock CRS runs alongside for comparison.
+        run: >
+          python scripts/waf_live_check.py --bench-json benchmark.json
+          --json waf.json --markdown waf.md --min-blocked 0.9
+      - name: Publish the tables
         if: always()
-        run: test -f benchmark.md && cat benchmark.md >> "$GITHUB_STEP_SUMMARY" || true
+        run: |
+          test -f benchmark.md && cat benchmark.md >> "$GITHUB_STEP_SUMMARY" || true
+          test -f waf.md && cat waf.md >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -104,6 +112,8 @@ jobs:
           path: |
             benchmark.json
             benchmark.md
+            waf.json
+            waf.md
 
   security:
     name: Security scan (advisory)
