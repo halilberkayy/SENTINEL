@@ -37,7 +37,7 @@ from typing import Any
 
 import aiohttp
 
-from .programs import Program, _clean_host, _looks_like_range, _networks, _valid_host, program_from_dict
+from .programs import Program, _clean_host, _looks_like_range, _networks, _valid_host, header_problem, program_from_dict
 
 HACKERONE_API = "https://api.hackerone.com/v1"
 INTIGRITI_API = "https://api.intigriti.com/external/researcher/v1"
@@ -264,6 +264,19 @@ def assets_from_text(text: str) -> list[ScopeAsset]:
 
 # ── Intigriti ─────────────────────────────────────────────────────────
 _INTIGRITI_TYPES = {"url": "url", "wildcard": "wildcard", "api": "api", "iprange": "ip_range"}
+_IN_SCOPE_TIER_RE = re.compile(r"^(?:tier\d{1,2}|nobounty|norewards?)$")
+
+
+def _tier(domain: dict[str, Any]) -> str:
+    """The tier without spaces, dashes or underscores, lower case: "tier1", "outofscope"."""
+    return re.sub(r"[\s_-]+", "", _enum_value(domain.get("tier")).lower())
+
+
+def _intigriti_in_scope(domain: dict[str, Any]) -> bool:
+    """Fail closed: only a known in-scope tier counts; unknown or missing is out of scope."""
+    return bool(_IN_SCOPE_TIER_RE.match(_tier(domain)))
+
+
 _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 
@@ -276,13 +289,12 @@ def assets_from_intigriti(details: dict[str, Any]) -> list[ScopeAsset]:
     assets = []
     for domain in ((details.get("domains") or {}).get("content")) or []:
         kind = _enum_value(domain.get("type")).strip().lower()
-        tier = _enum_value(domain.get("tier")).lower()
         assets.append(
             ScopeAsset(
                 identifier=str(domain.get("endpoint") or ""),
                 # Unknown types (android, ios, other) keep their name and land in "not imported".
                 asset_type=_INTIGRITI_TYPES.get(kind, kind or "other"),
-                in_scope="out of scope" not in tier,
+                in_scope=_intigriti_in_scope(domain),
                 instruction=str(domain.get("description") or ""),
             )
         )
@@ -305,6 +317,10 @@ def rules_from_intigriti(details: dict[str, Any]) -> tuple[ProgramRules, list[st
     for name, value in specs:
         if not name or not value:
             continue
+        problem = header_problem(name, value)
+        if problem:
+            notes.append(f"Requested header not applied ({name}): {problem}. Read the rules of engagement.")
+            continue
         if _PLACEHOLDER_RE.search(value):
             rules.header_templates[name] = value
         else:
@@ -314,6 +330,15 @@ def rules_from_intigriti(details: dict[str, Any]) -> tuple[ProgramRules, list[st
             f"Intigriti automatedTooling setting: {requirements['automatedTooling']} "
             "(read the program's rules of engagement for what it allows)."
         )
+    unknown = sorted(
+        {
+            f"{d.get('endpoint')} (tier {_enum_value(d.get('tier')) or 'missing'})"
+            for d in ((details.get("domains") or {}).get("content")) or []
+            if _tier(d) != "outofscope" and not _intigriti_in_scope(d)
+        }
+    )
+    if unknown:
+        notes.append("Unknown tier, treated as OUT OF SCOPE (check the program page): " + "; ".join(unknown))
     if content.get("safeHarbour") is False:
         notes.append("The program does not state safe harbour.")
     return rules, notes

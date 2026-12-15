@@ -396,6 +396,39 @@ class Program:
         )
 
 
+_HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}$")
+# Headers a program file must never set: they decide where a request goes, how
+# it is framed or whose session it carries.
+_FORBIDDEN_HEADERS = {
+    "host",
+    "content-length",
+    "transfer-encoding",
+    "connection",
+    "upgrade",
+    "te",
+    "trailer",
+    "cookie",
+    "authorization",
+    "forwarded",
+    "x-http-method-override",
+    "x-original-url",
+    "x-rewrite-url",
+}
+_FORBIDDEN_PREFIXES = ("proxy-", "x-forwarded-")
+
+
+def header_problem(name: str, value: str) -> str:
+    """Why a required header cannot be applied, or "" when it can."""
+    if not _HEADER_NAME_RE.match(name):
+        return "not a valid header name"
+    lowered = name.lower()
+    if lowered in _FORBIDDEN_HEADERS or lowered.startswith(_FORBIDDEN_PREFIXES):
+        return "this header changes routing, framing or identity and is not set from a program file"
+    if any(ch in value for ch in "\r\n\x00"):
+        return "the value contains a line break or NUL"
+    return ""
+
+
 def program_from_dict(raw: dict[str, Any], *, source_path: str = "") -> Program:
     """Build and validate a Program from parsed YAML/JSON."""
     if not isinstance(raw, dict):
@@ -444,6 +477,10 @@ def program_from_dict(raw: dict[str, Any], *, source_path: str = "") -> Program:
     headers = raw.get("required_headers") or {}
     if not isinstance(headers, dict):
         raise ProgramError("'required_headers' must be a mapping")
+    for header_name, header_value in headers.items():
+        problem = header_problem(str(header_name), str(header_value))
+        if problem:
+            raise ProgramError(f"required header {header_name!r}: {problem}")
     rate_limit = _number(raw.get("rate_limit"))
     if rate_limit < 0 or rate_limit > 1000:
         raise ProgramError("'rate_limit' must be between 0 and 1000 requests per second")

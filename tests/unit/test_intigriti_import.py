@@ -163,3 +163,52 @@ def test_cli_intigriti_needs_a_token(tmp_path, monkeypatch):
     monkeypatch.delenv("INTIGRITI_API_TOKEN", raising=False)
     outcome = CliRunner().invoke(program_cli, ["import-scope", "--id", "acme", "--intigriti", "acme"])
     assert outcome.exit_code == 2 and "INTIGRITI_API_TOKEN" in outcome.output
+
+
+def _with(domains=None, requirements=None) -> dict:
+    details = {**DETAILS, "domains": {"content": domains if domains is not None else DETAILS["domains"]["content"]}}
+    if requirements is not None:
+        details["rulesOfEngagement"] = {"content": {"testingRequirements": requirements}}
+    return details
+
+
+@pytest.mark.parametrize("tier", ["Out of scope", "OUT_OF_SCOPE", "out-of-scope", "Pending", "", None])
+def test_only_known_in_scope_tiers_count(tier):
+    domain = {
+        "type": _enum("Wildcard"),
+        "endpoint": "*.acme.example",
+        "tier": _enum(tier) if tier is not None else None,
+    }
+    assert assets_from_intigriti(_with([domain]))[0].in_scope is False
+
+
+@pytest.mark.parametrize("tier", ["Tier 1", "tier_3", "No Bounty"])
+def test_known_tiers_are_in_scope(tier):
+    domain = {"type": _enum("Url"), "endpoint": "shop.acme.example", "tier": _enum(tier)}
+    assert assets_from_intigriti(_with([domain]))[0].in_scope is True
+
+
+def test_an_unknown_tier_is_named_in_the_notes():
+    domain = {"type": _enum("Url"), "endpoint": "beta.acme.example", "tier": _enum("Pending")}
+    _, notes = rules_from_intigriti(_with([domain]))
+    assert any("beta.acme.example (tier Pending)" in n for n in notes)
+
+
+@pytest.mark.parametrize(
+    "header",
+    ["Host: internal.acme.example", "X-Forwarded-For: 127.0.0.1", "Cookie: session=1", "Bad Name: x", "X-Ok: a\rb"],
+)
+def test_dangerous_requested_headers_are_not_applied(header):
+    rules, notes = rules_from_intigriti(_with(requirements={"requestHeader": header}))
+    assert rules.headers == {} and rules.header_templates == {}
+    assert any("not applied" in n for n in notes)
+
+
+def test_program_files_refuse_routing_headers_too():
+    from sentinel_dast.core.programs import ProgramError, program_from_dict
+
+    raw = {"id": "acme", "name": "Acme", "scope": {"domains": ["acme.example"]}}
+    assert program_from_dict({**raw, "required_headers": {"X-Bug-Bounty": "me"}}).required_headers
+    for bad in ({"Host": "evil.example"}, {"Transfer-Encoding": "chunked"}, {"X-Ok": "a\nb"}):
+        with pytest.raises(ProgramError):
+            program_from_dict({**raw, "required_headers": bad})
