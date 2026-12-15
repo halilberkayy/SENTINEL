@@ -119,3 +119,10 @@ def test_modsecurity_rules_use_severities_the_engine_accepts():
         severity = re.search(r"severity:'([A-Z]+)'", rule).group(1)
         assert severity in allowed, (key, severity)
         assert rule.isascii(), key
+
+
+def test_purple_sample_request_is_the_logged_line():
+    path = "/users?user=%7B%22%24ne%22%3A%20null%7D"
+    finding = {"title": "NoSQL Injection", "type": "nosql_injection", "evidence": {"payload": '{"$ne": null}'}}
+    result = evaluate_detection([finding], _clf(path)).to_dict()["results"][0]
+    assert result["sample_request"] == path

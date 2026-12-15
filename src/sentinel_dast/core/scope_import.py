@@ -131,11 +131,11 @@ def rules_from_text(text: str) -> ProgramRules:
     rules = ProgramRules()
     rates: list[float] = []
     for number, unit in _RATE_RE.findall(text or ""):
-        value = float(number)
-        rates.append(value / 60 if unit.lower().startswith("m") else value)
+        rate = float(number)
+        rates.append(rate / 60 if unit.lower().startswith("m") else rate)
     for number, unit in _RPS_RE.findall(text or ""):
-        value = float(number)
-        rates.append(value / 60 if unit.lower() == "rpm" else value)
+        rate = float(number)
+        rates.append(rate / 60 if unit.lower() == "rpm" else rate)
     rates = [r for r in rates if r > 0]
     if rates:
         rules.rate_limit = round(min(rates), 3)

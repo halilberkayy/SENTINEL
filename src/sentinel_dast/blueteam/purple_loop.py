@@ -182,7 +182,7 @@ def evaluate_detection(findings: list[dict[str, Any]], access_log: str) -> Purpl
                 result.sigma = result.sigma or _sigma_hit(raw, category)
                 result.modsecurity = result.modsecurity or _modsec_hit(path, category)
             if matches:
-                result.sample_request = matches[0][:300]
+                result.sample_request = matches[0][1][:300]  # as logged
                 if not result.detected:
                     result.reason = (
                         "No detector covers this kind of attack."

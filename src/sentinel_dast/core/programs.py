@@ -218,8 +218,8 @@ class Program:
                 return True, f"{host} matches domain {domain}"
         if address is not None:
             for entry in self.scope.ips:
-                network = _network(entry)
-                if network is not None and address in network:
+                listed = _network(entry)
+                if listed is not None and address in listed:
                     return True, f"{host} is inside the listed range {entry}"
         for url in self.scope.urls:
             if _clean_host(url) == host:
