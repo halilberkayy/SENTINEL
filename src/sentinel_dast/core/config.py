@@ -23,6 +23,9 @@ class NetworkConfig:
     max_redirects: int = 5
     user_agent: str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
     rate_limit: float = 1.0  # requests per second
+    # Upstream HTTP proxy (Burp Suite, Caido, ZAP), e.g. http://127.0.0.1:8080.
+    # Scope checks still apply to the target; the proxy only relays.
+    proxy: str | None = None
 
 
 @dataclass

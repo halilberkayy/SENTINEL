@@ -1,0 +1,30 @@
+# sentinel-monitor in a container that loops on its own (--every).
+#   cp sentinel-monitor.env.example monitor.env && chmod 600 monitor.env
+#   docker compose -f deploy/monitor/docker-compose.yml up -d --build
+services:
+  monitor:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    command:
+      - python
+      - -m
+      - sentinel_dast.cli.monitor_cli
+      - --url=${SENTINEL_MONITOR_URL:?set SENTINEL_MONITOR_URL in monitor.env}
+      - --profile=${SENTINEL_MONITOR_PROFILE:-config}
+      - --min-severity=${SENTINEL_MONITOR_MIN_SEVERITY:-medium}
+      - --state-dir=/state
+      - --every=6h
+    env_file: monitor.env
+    volumes:
+      - monitor-state:/state
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    restart: unless-stopped
+    healthcheck:
+      disable: true   # the image's HTTP healthcheck is for the dashboard, not this loop
+
+volumes:
+  monitor-state:

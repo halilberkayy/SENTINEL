@@ -224,3 +224,43 @@ async def enforce_dashboard_auth(request: Request, call_next):
         )
 
     return await call_next(request)
+
+
+# ── WebSocket tickets ─────────────────────────────────────────────────
+# Browsers cannot set headers on a WebSocket handshake, so remote clients used
+# to pass the long-lived dashboard token as ?token=, where it lands in proxy and
+# access logs. A ticket is fetched with the token in a header, lives 30 seconds
+# and works once, so a logged URL is useless.
+WS_TICKET_TTL_SECONDS = 30
+_MAX_OUTSTANDING_TICKETS = 1000
+_ws_tickets: dict[str, float] = {}
+
+
+def issue_ws_ticket(now: float | None = None) -> tuple[str, int]:
+    """Mint a single-use WebSocket ticket. Returns ``(ticket, ttl_seconds)``."""
+    import secrets
+    import time
+
+    now = time.monotonic() if now is None else now
+    for ticket, expires in list(_ws_tickets.items()):
+        if expires <= now:
+            _ws_tickets.pop(ticket, None)
+    if len(_ws_tickets) >= _MAX_OUTSTANDING_TICKETS:
+        # Drop the oldest so a client looping on the endpoint cannot grow memory.
+        _ws_tickets.pop(min(_ws_tickets, key=_ws_tickets.__getitem__), None)
+    ticket = secrets.token_urlsafe(32)
+    _ws_tickets[ticket] = now + WS_TICKET_TTL_SECONDS
+    return ticket, WS_TICKET_TTL_SECONDS
+
+
+def consume_ws_ticket(ticket: str | None, now: float | None = None) -> bool:
+    """True if ``ticket`` was issued, has not expired and was not used before."""
+    import time
+
+    if not ticket:
+        return False
+    expires = _ws_tickets.pop(ticket, None)
+    if expires is None:
+        return False
+    now = time.monotonic() if now is None else now
+    return expires > now

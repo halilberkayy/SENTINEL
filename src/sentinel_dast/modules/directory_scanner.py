@@ -3,6 +3,7 @@ Advanced Directory and File Discovery module - ENHANCED
 """
 
 import logging
+import re
 import uuid
 from collections.abc import Callable
 from typing import Any
@@ -11,6 +12,58 @@ from urllib.parse import urljoin
 from .base_scanner import BaseScanner, Vulnerability
 
 logger = logging.getLogger(__name__)
+
+# Probed on every run, ahead of the wordlist slice, and read with GET: on a
+# catch-all server (an SPA answering 200 everywhere) status and size cannot tell
+# these apart from the fallback page, but their content can.
+PRIORITY_PATHS = (
+    "ftp/",
+    "backup/",
+    "backups/",
+    "uploads/",
+    "files/",
+    "logs/",
+    "metrics",
+    "actuator/prometheus",
+    "server-status",
+    ".git/HEAD",
+)
+
+# (pattern, type, title, severity, cwe, cvss): what the body proves.
+CONTENT_SIGNATURES = (
+    (
+        re.compile(r"<title>\s*(?:index of /|listing directory /|directory listing for /)", re.I),
+        "directory_listing",
+        "Directory listing enabled",
+        "medium",
+        "CWE-548",
+        5.3,
+    ),
+    (
+        re.compile(r"^# HELP \w+ .*\n# TYPE \w+ (?:counter|gauge|histogram|summary|untyped)\b", re.M),
+        "exposed_metrics",
+        "Prometheus metrics exposed without authentication",
+        "medium",
+        "CWE-200",
+        5.3,
+    ),
+    (
+        re.compile(r"\Aref: refs/heads/[\w./-]+\s*\Z"),
+        "information_disclosure",
+        "Git repository exposed (.git/HEAD readable)",
+        "critical",
+        "CWE-527",
+        9.0,
+    ),
+    (
+        re.compile(r"<title>Apache Status</title>|Server uptime:", re.I),
+        "information_disclosure",
+        "Apache server-status exposed",
+        "medium",
+        "CWE-200",
+        5.3,
+    ),
+)
 
 
 class DirectoryScanner(BaseScanner):
@@ -54,10 +107,19 @@ class DirectoryScanner(BaseScanner):
             baseline = await self._check_path(url, f"{uuid.uuid4().hex}-does-not-exist")
             catch_all = baseline is not None
 
+            content_hits = await self._concurrent_task_runner(
+                [self._probe_content(url, path) for path in PRIORITY_PATHS], concurrency_limit=10
+            )
+            for hit in content_hits:
+                if isinstance(hit, Vulnerability):
+                    vulnerabilities.append(hit)
+            proven = {v.evidence.get("path") for v in vulnerabilities}
+
             # Prepare concurrent tasks
             tasks = []
             for path in paths:
-                tasks.append(self._check_path(url, path))
+                if path.strip("/") not in {p.strip("/") for p in proven}:
+                    tasks.append(self._check_path(url, path))
 
             # Run concurrently with semaphore
             results = await self._concurrent_task_runner(tasks, concurrency_limit=15)
@@ -115,6 +177,36 @@ class DirectoryScanner(BaseScanner):
         except Exception as e:
             logger.debug(f"Path check failed for {path}: {e}")
 
+        return None
+
+    async def _probe_content(self, base_url: str, path: str) -> Vulnerability | None:
+        """GET a high-value path and report it only when the body proves what it is."""
+        target_url = urljoin(base_url, path)
+        try:
+            response = await self.http_client.get(target_url, allow_redirects=False)
+            if response is None or response.status != 200:
+                return None
+            body = (await response.text(errors="replace"))[:20000]
+        except Exception as e:  # noqa: BLE001 - one path failing must not stop the scan
+            logger.debug(f"Content probe failed for {path}: {e}")
+            return None
+        for pattern, vtype, title, severity, cwe, cvss in CONTENT_SIGNATURES:
+            match = pattern.search(body)
+            if match:
+                return self._create_vulnerability(
+                    title=f"{title}: /{path}",
+                    description=f"GET /{path} returned 200 and its body shows: {match.group(0).strip()[:120]!r}.",
+                    severity=severity,
+                    type=vtype,
+                    evidence={"path": path, "url": target_url, "status": 200, "match": match.group(0).strip()[:200]},
+                    cwe_id=cwe,
+                    cvss_score=cvss,
+                    remediation=(
+                        "Disable automatic directory indexes and put metrics, status pages and repository "
+                        "metadata behind authentication or off the public host."
+                    ),
+                    references=["https://owasp.org/www-project-web-security-testing-guide/"],
+                )
         return None
 
     @staticmethod

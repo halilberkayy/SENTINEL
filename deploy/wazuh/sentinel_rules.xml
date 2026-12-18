@@ -1,0 +1,65 @@
+<!--
+  SENTINEL findings in Wazuh.
+
+  SENTINEL writes one JSON object per finding to SENTINEL_SIEM_JSONL. Point a
+  Wazuh agent (or the manager) at that file with the built-in JSON decoder:
+
+    <localfile>
+      <log_format>json</log_format>
+      <location>/var/log/sentinel/findings.jsonl</location>
+    </localfile>
+
+  Copy this file to /var/ossec/etc/rules/sentinel_rules.xml on the manager and
+  restart it. Rule IDs 100500-100509 sit in the range Wazuh leaves for local
+  rules; change them if they collide with yours. Checked with wazuh-logtest
+  (scripts/wazuh_live_check.py).
+-->
+<group name="sentinel,vulnerability-scan,">
+
+  <rule id="100500" level="0">
+    <decoded_as>json</decoded_as>
+    <field name="event.module">^sentinel$</field>
+    <field name="event.kind">^alert$</field>
+    <description>SENTINEL finding</description>
+  </rule>
+
+  <rule id="100501" level="13">
+    <if_sid>100500</if_sid>
+    <field name="vulnerability.severity">^critical$</field>
+    <description>SENTINEL: critical finding, $(vulnerability.description) at $(url.full)</description>
+    <group>sentinel_critical,</group>
+  </rule>
+
+  <rule id="100502" level="10">
+    <if_sid>100500</if_sid>
+    <field name="vulnerability.severity">^high$</field>
+    <description>SENTINEL: high finding, $(vulnerability.description) at $(url.full)</description>
+    <group>sentinel_high,</group>
+  </rule>
+
+  <rule id="100503" level="7">
+    <if_sid>100500</if_sid>
+    <field name="vulnerability.severity">^medium$</field>
+    <description>SENTINEL: medium finding, $(vulnerability.description) at $(url.full)</description>
+  </rule>
+
+  <rule id="100504" level="4">
+    <if_sid>100500</if_sid>
+    <field name="vulnerability.severity">^low$</field>
+    <description>SENTINEL: low finding, $(vulnerability.description) at $(url.full)</description>
+  </rule>
+
+  <rule id="100505" level="2">
+    <if_sid>100500</if_sid>
+    <field name="vulnerability.severity">^info$</field>
+    <description>SENTINEL: informational finding, $(vulnerability.description)</description>
+  </rule>
+
+  <!-- A new finding marked as a regression by sentinel-monitor. -->
+  <rule id="100509" level="12">
+    <if_group>sentinel_high|sentinel_critical</if_group>
+    <field name="sentinel.monitor">^new$</field>
+    <description>SENTINEL monitor: new high or critical finding since the last scheduled scan</description>
+  </rule>
+
+</group>

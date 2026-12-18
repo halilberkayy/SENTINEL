@@ -121,6 +121,46 @@ def validate_url(url: str) -> bool:
 )
 @click.option("--bearer", default=None, help="Authenticated scan: bearer token value.")
 @click.option("--header", "extra_headers", multiple=True, help="Extra request header name:value. Repeatable.")
+@click.option("--login-url", default=None, help="Authenticated scan: HTML login page to sign in through first.")
+@click.option(
+    "--login-field",
+    "login_fields",
+    multiple=True,
+    help="Login form field name=value (name=env:VAR reads the value from the environment). Repeatable.",
+)
+@click.option(
+    "--login-check",
+    default=None,
+    help="Text that only appears when signed in (e.g. 'Sign out'). Without it the login must set a cookie.",
+)
+@click.option("--alt-cookie", "alt_cookies", multiple=True, help="Second account for bola_scanner: cookie name=value.")
+@click.option("--alt-bearer", default=None, help="Second account for bola_scanner: bearer token.")
+@click.option("--alt-header", "alt_headers", multiple=True, help="Second account for bola_scanner: header name:value.")
+@click.option(
+    "--alt-login-field",
+    "alt_login_fields",
+    multiple=True,
+    help="Second account: login form field name=value (env:VAR allowed), posted to --login-url.",
+)
+@click.option("--alt-login-check", default=None, help="Text only the second account sees when signed in.")
+@click.option(
+    "--proxy",
+    default=None,
+    help="Send every request through this HTTP proxy, e.g. http://127.0.0.1:8080 for Burp Suite or Caido.",
+)
+@click.option(
+    "--insecure",
+    is_flag=True,
+    default=False,
+    help="Skip TLS certificate checks (needed when the proxy re-signs HTTPS and its CA is not trusted).",
+)
+@click.option(
+    "--import",
+    "import_files",
+    multiple=True,
+    type=click.Path(dir_okay=False, exists=True),
+    help="Seed the surface from an OpenAPI/Swagger (JSON/YAML), HAR or Burp XML file. Repeatable.",
+)
 @click.option("--no-crawl", is_flag=True, default=False, help="Map only the given URL, do not follow same-host links.")
 @click.option("--interactive/--no-interactive", "-i", default=True, help="Run in interactive mode")
 @click.option("--fast/--no-fast", help="Fast scan mode (reduced payloads)")
@@ -140,6 +180,17 @@ def main(
     cookies: tuple[str, ...],
     bearer: str | None,
     extra_headers: tuple[str, ...],
+    login_url: str | None,
+    login_fields: tuple[str, ...],
+    login_check: str | None,
+    alt_cookies: tuple[str, ...],
+    alt_bearer: str | None,
+    alt_headers: tuple[str, ...],
+    alt_login_fields: tuple[str, ...],
+    alt_login_check: str | None,
+    proxy: str | None,
+    insecure: bool,
+    import_files: tuple[str, ...],
     no_crawl: bool,
     interactive: bool,
     fast: bool,
@@ -165,6 +216,14 @@ def main(
             sys.exit(1)
         if rate_limit is not None:
             config_obj.network.rate_limit = rate_limit
+        if proxy:
+            parsed_proxy = urlparse(proxy)
+            if parsed_proxy.scheme not in ("http", "https") or not parsed_proxy.hostname:
+                console.print(Panel("[bold red]--proxy must be an http:// or https:// URL[/bold red]"))
+                sys.exit(1)
+            config_obj.network.proxy = proxy
+        if insecure:
+            config_obj.network.verify_ssl = False
 
         # Import here to avoid circular imports and enable lazy loading
         from sentinel_dast.core.scanner_engine import ScannerEngine
@@ -217,6 +276,23 @@ def main(
             jar = _parse_pairs(cookies)
             scanner = ScannerEngine(config_obj, license_manager=lic_manager, auth_headers=headers, auth_cookies=jar)
             scanner.scope_domains = list(scope)
+            if login_url:
+                from sentinel_dast.core.login import FormLogin, parse_login_fields
+
+                scanner.form_login = FormLogin(
+                    url=login_url, fields=parse_login_fields(login_fields), success_text=login_check
+                )
+                if alt_login_fields:
+                    scanner.alt_login = FormLogin(
+                        url=login_url, fields=parse_login_fields(alt_login_fields), success_text=alt_login_check
+                    )
+            elif alt_login_fields:
+                raise ValueError("--alt-login-field needs --login-url")
+            scanner.alt_auth_headers = _parse_pairs(alt_headers)
+            if alt_bearer:
+                scanner.alt_auth_headers["Authorization"] = f"Bearer {alt_bearer}"
+            scanner.alt_auth_cookies = _parse_pairs(alt_cookies)
+            scanner.import_files = list(import_files)
         except Exception as e:
             console.print(Panel(f"[bold red]Failed to initialize scanner: {e}[/bold red]", border_style="red"))
             sys.exit(1)
@@ -238,6 +314,11 @@ def main(
                 summary = scanner.get_scan_summary()
                 show_scan_results(results, summary)
                 write_ci_outputs(scanner, summary, output, output_file, json_summary)
+                from sentinel_dast.core.siem import export_findings
+
+                siem_status = asyncio.run(export_findings(results, url))
+                for sink, outcome in siem_status.items():
+                    console.print(f"[cyan]SIEM {sink}:[/cyan] {outcome}")
 
                 # Generate reports
                 console.print("\n[bold cyan]Generating comprehensive security reports...[/bold cyan]")

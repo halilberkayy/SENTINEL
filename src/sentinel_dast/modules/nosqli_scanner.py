@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import secrets
 from collections.abc import Callable
 from typing import Any
 
@@ -144,6 +145,16 @@ class NoSQLInjectionScanner(BaseScanner):
         return await capture(self.http_client, spec.method, spec.url, **spec.kwargs())
 
     @staticmethod
+    def _no_match_text(point: InjectionPoint) -> str:
+        """The same request with a plain string no record can hold."""
+        literal = f"sentinel-nomatch-{secrets.token_hex(6)}"
+        if point.location == "json":
+            body = dict(point.json_body or {})
+            _merge(body, point.json_key_path or point.name, literal)
+            return json.dumps(body)
+        return literal
+
+    @staticmethod
     def _original_text(point: InjectionPoint) -> str:
         """The untouched request body, used as the control for a JSON POST."""
         if point.location == "json":
@@ -158,6 +169,8 @@ class NoSQLInjectionScanner(BaseScanner):
         control = await self._send(point, self._original_text(point))
         reference = control if control.ok else baseline
 
+        no_match: Response | None = None
+
         # Differential operator injection.
         for record in payloads_for("nosqli", technique="boolean_based", limit=8):
             if not record.pair_payload or record.oracle_type != "boolean_pair":
@@ -170,6 +183,15 @@ class NoSQLInjectionScanner(BaseScanner):
             true_response = await self._send(point, true_text)
             false_response = await self._send(point, false_text)
             result = boolean_proof(true_response, false_response, baseline=reference)
+            control_kind = "original value"
+            if not result.proof.proven:
+                # A lookup answers the original value with one record, $ne with all
+                # of them and $eq null with none: neither half resembles the original
+                # page. Against a value that matches nothing, the pair straddles again.
+                if no_match is None:
+                    no_match = await self._send(point, self._no_match_text(point))
+                result = boolean_proof(true_response, false_response, baseline=no_match)
+                control_kind = "no-match literal"
             if not result.proof.proven:
                 continue
 
@@ -189,6 +211,7 @@ class NoSQLInjectionScanner(BaseScanner):
                         "pair_payload": record.pair_payload,
                         "payload_id": record.id,
                         "similarity": result.proof.evidence,
+                        "control": control_kind,
                         "oracle": "boolean_pair",
                     },
                     confidence="firm",

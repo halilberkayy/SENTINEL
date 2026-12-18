@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from sentinel_dast.utils.private_files import write_private_text
+
 logger = logging.getLogger(__name__)
 
 PHASES = ("draft", "scanned", "verified", "reported")
@@ -65,9 +67,8 @@ class EngagementStore:
                     self._items[item["id"]] = item
 
     def _save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = list(self._items.values())
-        self.path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        write_private_text(self.path, json.dumps(payload, indent=2))
 
     def create(self, name: str, domains: list[str], description: str = "", objectives: list[str] | None = None) -> dict:
         cleaned = []

@@ -21,6 +21,7 @@ import logging
 import re
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import unquote
 
 from ..core.injection import InjectionPoint, discover_surface, prioritise
 from ..core.payload_library import payloads_for
@@ -31,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 MAX_POINTS = 10
 # Headers whose values are commonly built from user input.
+_CLIENT_ENCODED = ("query", "form", "multipart", "json")
 _REFLECTIVE_HEADERS = ("location", "set-cookie", "content-location", "x-", "link", "refresh", "content-security-policy")
 
 
@@ -107,13 +109,19 @@ class CRLFScanner(BaseScanner):
 
         candidates = payloads_for("crlf", limit=10)
         for record in candidates:
-            spec = point.with_payload(record.payload)
+            # Payloads are stored URL-encoded (%0d%0a) for path use. A query or body
+            # value is encoded by the HTTP client, so it gets the decoded CR/LF;
+            # passing the encoded form would arrive as the literal text "%0d%0a".
+            value = unquote(record.payload) if point.location in _CLIENT_ENCODED else record.payload
+            spec = point.with_payload(value)
             response = await capture(self.http_client, spec.method, spec.url, **spec.kwargs())
             if response.status == 0:
                 continue
 
             marker = _marker_from(record.payload)
-            header_hit = _header_contains(response, marker, baseline)
+            header_hit = _header_contains(response, marker, baseline) or _injected_header_present(
+                response, record.payload, baseline
+            )
 
             # A body echo of the marker is not CRLF injection: the marker is part of
             # the payload, so every page that reflects input "reflects" it. Only the
@@ -196,13 +204,38 @@ class CRLFScanner(BaseScanner):
 
 def _marker_from(payload: str) -> str:
     """Extract the token the payload injects, decoded enough to compare."""
-    from urllib.parse import unquote
-
     decoded = unquote(payload).lower()
     match = re.search(r"sentinel[-a-z0-9_]*", decoded)
     if match:
         return match.group(0)
     return decoded.strip()[-40:]
+
+
+def _header_value(response: Response, name: str) -> str | None:
+    wanted = name.lower()
+    for key, value in (response.headers or {}).items():
+        if str(key).lower() == wanted:
+            return str(value)
+    return None
+
+
+def _injected_header_present(response: Response, payload: str, baseline: Response | None = None) -> bool:
+    """True when a header line the payload injects comes back as a header of its own, value included."""
+    lines = unquote(payload).replace("\r\n", "\n").replace("\r", "\n").split("\n")[1:]
+    for line in lines:
+        name, sep, value = line.partition(":")
+        name, value = name.strip(), value.strip()
+        if not sep or not name or not value or not re.fullmatch(r"[A-Za-z0-9-]{1,64}", name):
+            continue
+        if name.lower() in ("location", "set-cookie"):
+            continue  # covered, with their own semantics, by _header_contains
+        returned = _header_value(response, name)
+        if returned is None or value.lower() not in returned.lower():
+            continue
+        if baseline is not None and _header_value(baseline, name) is not None:
+            continue
+        return True
+    return False
 
 
 def _header_contains(response: Response, marker: str, baseline: Response | None = None) -> bool:

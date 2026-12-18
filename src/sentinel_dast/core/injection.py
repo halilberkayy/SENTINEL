@@ -21,6 +21,7 @@ Discovery sources, cheapest first:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -216,6 +217,10 @@ class InjectionPoint:
         if self.location == "form":
             body = dict(self.form)
             body[self.name] = payload
+            if http_method in ("GET", "HEAD"):
+                # A browser submits a GET form as the query string; a body on a GET
+                # never reaches $_GET / request.args, so the payload would be lost.
+                return RequestSpec(http_method, self.url, params=body, headers=dict(self.headers))
             headers = dict(self.headers)
             headers.setdefault("Content-Type", "application/x-www-form-urlencoded")
             return RequestSpec(http_method, self.url, data=body, headers=headers)
@@ -387,13 +392,22 @@ def _parse_forms(html: str, base_url: str) -> list[dict[str, Any]]:
         enctype = (enctype_match.group(1) if enctype_match else "").lower()
 
         inputs: dict[str, str] = {}
-        for tag in re.finditer(r"<(input|textarea|select)\b([^>]*)>", inner, re.I):
+        submit: dict[str, str] = {}
+        for tag in re.finditer(r"<(input|textarea|select|button)\b([^>]*)>", inner, re.I):
             tag_attrs = tag.group(2)
             name_match = re.search(r"""name\s*=\s*["']([^"']+)["']""", tag_attrs, re.I)
             if not name_match:
                 continue
             type_match = re.search(r"""type\s*=\s*["']([^"']*)["']""", tag_attrs, re.I)
-            input_type = (type_match.group(1) if type_match else "text").lower()
+            default_type = "submit" if tag.group(1).lower() == "button" else "text"
+            input_type = (type_match.group(1) if type_match else default_type).lower()
+            if input_type == "submit" and not submit:
+                # A browser sends the name=value of the button that submitted the
+                # form, and server code often checks for it (PHP's
+                # isset($_POST['Submit'])). Sent with the form, never injected.
+                value_match = re.search(r"""value\s*=\s*["']([^"']*)["']""", tag_attrs, re.I)
+                submit[name_match.group(1)] = value_match.group(1) if value_match else ""
+                continue
             if input_type in {"submit", "button", "reset", "file", "image"}:
                 continue
             value_match = re.search(r"""value\s*=\s*["']([^"']*)["']""", tag_attrs, re.I)
@@ -406,6 +420,7 @@ def _parse_forms(html: str, base_url: str) -> list[dict[str, Any]]:
                     "method": method,
                     "enctype": enctype,
                     "inputs": inputs,
+                    "submit": submit,
                     "has_file": "file" in inner.lower(),
                 }
             )
@@ -417,7 +432,7 @@ _API_VERB_RE = re.compile(r"""\b(fetch|axios\.(?:get|post|put|delete)|xhr\.open)
 
 
 _JS_FETCH_CALL_RE = re.compile(r"""\bfetch\s*\(\s*["']([^"']+)["']\s*,\s*\{""", re.I)
-_JS_AXIOS_CALL_RE = re.compile(r"""axios\.(post|put|patch)\s*\(\s*["']([^"']+)["']\s*,\s*NEXT""", re.I)
+_JS_AXIOS_CALL_RE = re.compile(r"""axios\.(post|put|patch)\s*\(\s*["']([^"']+)["']\s*,\s*(?=\{)""", re.I)
 _JS_STRINGIFY_RE = re.compile(r"""JSON\.stringify\s*\(\s*\{(.*?)\}\s*\)""", re.S)
 _JS_METHOD_RE = re.compile(r"""method\s*:\s*["'](post|put|patch)["']""", re.I)
 _JS_OBJ_KEY_RE = re.compile(r"""(?:^|,)\s*["']?([A-Za-z_$][\w$]*)["']?\s*:""")
@@ -491,7 +506,7 @@ def discover_json_endpoints(html: str, base_url: str) -> list[tuple[str, str, di
             )
 
     # axios.post(url, {...})
-    for match in re.finditer(r"""axios\.(post|put|patch)\s*\(\s*["']([^"']+)["']\s*,\s*(?=\{)""", text, re.I):
+    for match in _JS_AXIOS_CALL_RE.finditer(text):
         block = _object_literal_after(text, match.end())
         keys = [key for key in _JS_OBJ_KEY_RE.findall(block[1:-1] if block else "") if key not in {"headers", "mode"}]
         if keys:
@@ -582,7 +597,7 @@ def points_from_forms(html: str, base_url: str) -> list[InjectionPoint]:
                     url=form["action"],
                     original_value=value,
                     hint=classify_hint(name),
-                    form=dict(form["inputs"]),
+                    form={**form["inputs"], **form["submit"]},
                     content_type=(
                         "multipart/form-data" if location == "multipart" else "application/x-www-form-urlencoded"
                     ),
@@ -699,15 +714,18 @@ async def discover_surface(
     url: str,
     *,
     crawl: bool = False,
-    max_pages: int = 8,
+    max_pages: int | None = None,
     include_headers: bool = True,
     include_path: bool = True,
 ) -> Surface:
     """
     Collect injection points for ``url``.
 
-    One page fetch is the default. ``crawl=True`` follows same-host links and
-    forms up to ``max_pages``, which is what makes POST endpoints reachable at all.
+    One page fetch is the default. ``crawl=True`` adds the shared site map
+    (``crawl_site``): forms and query parameters of up to ``max_pages`` same-host
+    pages, and API routes read from the site's own script bundles. The map is
+    built once per client and start URL, so every module of a scan reads the
+    same crawl instead of repeating it.
     """
     surface = Surface()
     if include_headers:
@@ -718,6 +736,15 @@ async def discover_surface(
     surface.points.extend(url_points)
     if url_points:
         surface.sources["query"] = len(url_points)
+
+    # Points imported from OpenAPI / HAR / Burp files (engine ``import_files``).
+    seeds = [point for point in getattr(client, "seed_points", None) or [] if _client_in_scope(client, point.url)]
+    if seeds:
+        surface.points.extend(seeds)
+        surface.sources["imported"] = len(seeds)
+    seed_routes = [route for route in getattr(client, "seed_routes", None) or [] if _client_in_scope(client, route)]
+    if seed_routes:
+        surface.routes.extend(seed_routes)
 
     if include_path:
         path_points = points_from_path(url)
@@ -764,9 +791,31 @@ async def discover_surface(
         surface.sources["js_routes"] = len(js_routes)
 
     if crawl:
-        await _crawl(client, url, html, surface, max_pages=max_pages)
+        site = await crawl_site(client, url, html, max_pages=max_pages or CRAWL_PAGES)
+        crawled: list[InjectionPoint] = []
+        for page, page_html in site.pages.items():
+            if page == url:
+                continue
+            crawled.extend(points_from_forms(page_html, page))
+            crawled.extend(points_from_url(page))
+            for endpoint_url, method, template in discover_json_endpoints(page_html, page):
+                crawled.extend(points_from_json(template, endpoint_url, method))
+        for route in site.routes:
+            crawled.extend(points_from_url(route))
+        # Crawled inputs go ahead of the header and cookie points of the start
+        # page, so the point cap trims the least likely sinks, not the new pages.
+        surface.points = [*url_points, *seeds, *crawled, *surface.points]
+        surface.routes.extend(site.routes)
+        surface.sources["crawled_pages"] = len(site.pages)
+        if site.routes:
+            surface.sources["bundle_routes"] = len(site.routes)
 
     return surface.dedupe()
+
+
+def _client_in_scope(client: Any, url: str) -> bool:
+    check = getattr(client, "is_in_scope", None)
+    return True if check is None else bool(check(url))
 
 
 def _cookies_from_set_cookie(set_cookie: Iterable[str]) -> dict[str, str]:
@@ -779,46 +828,193 @@ def _cookies_from_set_cookie(set_cookie: Iterable[str]) -> dict[str, str]:
     return cookies
 
 
-async def _crawl(client: Any, base: str, html: str, surface: Surface, *, max_pages: int) -> None:
-    """Follow same-host links to find more forms and query parameters."""
-    base_host = urlparse(base).hostname or ""
-    seen_pages = {base}
-    queue = _same_host_links(html, base, base_host)[: max_pages * 2]
-    api_guesses = ["/api", "/api/v1", "/api/v2", "/api/users", "/graphql", "/rest"]
+CRAWL_PAGES = 30
+SCRIPT_BUNDLES = 8
+_PAGE_BYTES = 500_000
+_SCRIPT_BYTES = 4_000_000
+_MAX_ROUTES = 200
+_API_GUESSES = ("/api", "/api/v1", "/api/v2", "/api/users", "/graphql", "/rest")
+# Links a crawler must not open: they end the session or change data.
+_UNSAFE_LINK_RE = re.compile(
+    r"(?i)log-?out|sign-?out|log-?off|/delete|/remove|/destroy|[?&](?:action|do)=(?:delete|remove)"
+)
+_STATIC_RE = re.compile(
+    r"(?i)\.(?:css|js|mjs|map|png|jpe?g|gif|svg|ico|webp|woff2?|ttf|eot|pdf|zip|gz|mp4|webm)(?:$|\?)"
+)
+_SCRIPT_SRC_RE = re.compile(r"""<script\b[^>]*\bsrc\s*=\s*["']([^"'#]+)["']""", re.I)
+_PRELOAD_RE = re.compile(r"""<link\b[^>]*\bhref\s*=\s*["']([^"'#]+\.m?js)["']""", re.I)
+# API routes in bundles: "/api/Products", `${host}/rest/products/search?q=${t}`.
+_BUNDLE_API_RE = re.compile(
+    r"""(?:["'`]|\})(/(?:api|rest|graphql|v\d{1,2})(?:/[A-Za-z0-9_.\-]{1,60}){0,6}/?)(?:\?([A-Za-z_][A-Za-z0-9_]{0,30})=)?"""
+)
+# Any relative link with a query parameter: "./redirect?to=https://github.com/...".
+_BUNDLE_QUERY_RE = re.compile(
+    r"""["'`](\.{0,2}/[A-Za-z0-9_\-/.]{1,80})\?([A-Za-z_][A-Za-z0-9_]{0,30})=([^"'`$\s&<>]{0,200})"""
+)
 
-    for route in list(surface.routes) + api_guesses:
+
+@dataclass
+class SiteMap:
+    """What one crawl of a site found: pages (url -> html) and routes read from scripts."""
+
+    pages: dict[str, str] = field(default_factory=dict)
+    routes: list[str] = field(default_factory=list)
+
+
+async def crawl_site(client: Any, url: str, html: str | None = None, *, max_pages: int = CRAWL_PAGES) -> SiteMap:
+    """
+    The site map for ``url``, built once per client and shared by every caller.
+
+    Modules run concurrently and each asks for the surface; without the cache a
+    30-page crawl would be repeated by every module of the scan.
+    """
+    cache = getattr(client, "_site_maps", None)
+    if not isinstance(cache, dict):
+        cache = {}
+        try:
+            client._site_maps = cache
+        except AttributeError:  # a client that takes no attributes: crawl without sharing
+            return await _build_site_map(client, url, html, max_pages)
+    task = cache.get(url)
+    if task is None:
+        task = asyncio.ensure_future(_build_site_map(client, url, html, max_pages))
+        cache[url] = task
+    return await asyncio.shield(task)
+
+
+async def _fetch_text(client: Any, url: str, limit: int) -> str | None:
+    try:
+        response = await client.get(url)
+        if response is None or getattr(response, "status", 0) >= 400:
+            return None
+        text = await response.text()
+    except Exception:  # noqa: BLE001 - crawling is best effort
+        return None
+    return str(text or "")[:limit]
+
+
+async def _build_site_map(client: Any, base: str, html: str | None, max_pages: int) -> SiteMap:
+    site = SiteMap()
+    base_host = urlparse(base).hostname or ""
+    if html is None:
+        html = await _fetch_text(client, base, _PAGE_BYTES) or ""
+    site.pages[base] = html
+    scripts = _same_host_scripts(html, base, base_host)
+    queue = _same_host_links(html, base, base_host)
+    for route in [*discover_js_routes(html), *_API_GUESSES]:
         candidate = urljoin(base, route)
-        if urlparse(candidate).hostname == base_host and candidate not in seen_pages:
+        if urlparse(candidate).hostname == base_host:
             queue.append(candidate)
 
-    while queue and len(seen_pages) < max_pages:
+    seen = {base}
+    while queue and len(seen) < max_pages:
         page = queue.pop(0)
-        if page in seen_pages:
+        if page in seen or not _in_scope(client, page):
             continue
-        seen_pages.add(page)
-        try:
-            response = await client.get(page)
-            if response is None or getattr(response, "status", 0) >= 400:
-                continue
-            page_html = await response.text()
-        except Exception:  # noqa: BLE001
+        seen.add(page)
+        page_html = await _fetch_text(client, page, _PAGE_BYTES)
+        if page_html is None:
             continue
-
-        surface.points.extend(points_from_forms(page_html, page))
-        surface.points.extend(points_from_url(page))
+        site.pages[page] = page_html
         queue.extend(_same_host_links(page_html, page, base_host))
+        scripts.extend(_same_host_scripts(page_html, page, base_host))
 
-    surface.sources["crawled_pages"] = len(seen_pages)
+    routes: list[str] = []
+    for script in list(dict.fromkeys(scripts))[:SCRIPT_BUNDLES]:
+        if not _in_scope(client, script):
+            continue
+        source = await _fetch_text(client, script, _SCRIPT_BYTES)
+        if source:
+            routes.extend(bundle_routes(source, base))
+    site.routes = [r for r in dict.fromkeys(routes) if _in_scope(client, r)][:_MAX_ROUTES]
+    return site
 
 
-def _same_host_links(html: str, base: str, host: str) -> list[str]:
-    links: list[str] = []
-    for match in re.finditer(r"""href\s*=\s*["']([^"'#?]+)["']""", html, re.I):
+def _in_scope(client: Any, url: str) -> bool:
+    return _client_in_scope(client, url) and not _UNSAFE_LINK_RE.search(url)
+
+
+def bundle_routes(source: str, base: str) -> list[str]:
+    """
+    Same-host API routes and parameterised links named in a script bundle.
+
+    A single-page app has no links in its HTML: its API lives in the bundle as
+    string or template literals. A route with ``?name=`` gets a sample value so
+    it becomes a query injection point.
+    """
+    host = urlparse(base).hostname
+    found: list[str] = []
+    for path, param in _BUNDLE_API_RE.findall(source):
+        found.append(urljoin(base, f"{path}?{param}=1" if param else path))
+    for path, param, value in _BUNDLE_QUERY_RE.findall(source):
+        found.append(urljoin(base, f"{path}?{urlencode({param: value or '1'})}"))
+    return [u for u in dict.fromkeys(found) if urlparse(u).hostname == host and not _UNSAFE_LINK_RE.search(u)]
+
+
+def _same_host_scripts(html: str, base: str, host: str) -> list[str]:
+    scripts = []
+    for match in [*_SCRIPT_SRC_RE.finditer(html), *_PRELOAD_RE.finditer(html)]:
         candidate = urljoin(base, match.group(1))
         parsed = urlparse(candidate)
         if parsed.hostname == host and parsed.scheme in ("http", "https"):
+            scripts.append(candidate)
+    return scripts
+
+
+def _same_host_links(html: str, base: str, host: str) -> list[str]:
+    """Same-host page links, query string kept (it is often the only input), fragment dropped."""
+    links: list[str] = []
+    for match in re.finditer(r"""href\s*=\s*["']([^"'#]+)["']""", html, re.I):
+        candidate = urljoin(base, match.group(1).replace("&amp;", "&"))
+        parsed = urlparse(candidate)
+        if (
+            parsed.hostname == host
+            and parsed.scheme in ("http", "https")
+            and not _STATIC_RE.search(parsed.path)
+            and not _UNSAFE_LINK_RE.search(candidate)
+        ):
             links.append(candidate)
     return list(dict.fromkeys(links))
+
+
+async def crawl_targets(client: Any, url: str, kind: str, *, limit: int = 6) -> list[str]:
+    """
+    Extra URLs from the site map for modules that test one URL at a time.
+
+    ``kind``: ``redirect`` (links with a redirect-style parameter), ``query``
+    (anything with a query string, API routes first), ``api`` (API routes) or
+    ``forms`` (pages that carry a form).
+    """
+    site = await crawl_site(client, url)
+    candidates: list[str] = []
+    everything = [*site.pages, *site.routes]
+    if kind == "redirect":
+        candidates = [u for u in everything if any(_REDIRECT_PARAM_RE.match(k) for k, _ in _query_pairs(u))]
+    elif kind == "query":
+        with_query = [u for u in everything if urlparse(u).query]
+        candidates = sorted(with_query, key=lambda u: 0 if _API_PATH_RE.search(u) else 1)
+    elif kind == "api":
+        candidates = [u.split("?", 1)[0] for u in everything if _API_PATH_RE.search(u)]
+    elif kind == "forms":
+        candidates = [page for page, page_html in site.pages.items() if "<form" in page_html.lower()]
+    # One URL per endpoint and parameter set: six "/redirect?to=..." links are one test.
+    unique: dict[tuple[str, tuple[str, ...]], str] = {}
+    for candidate in candidates:
+        parsed = urlparse(candidate)
+        shape = (parsed.path.rstrip("/") or "/", tuple(sorted(k for k, _ in _query_pairs(candidate))))
+        if candidate != url and shape not in unique:
+            unique[shape] = candidate
+    return list(unique.values())[:limit]
+
+
+_REDIRECT_PARAM_RE = re.compile(
+    r"(?i)^(?:to|url|uri|next|redirect|redirect_?ur[il]|return|return_?to|returnurl|dest|destination|continue|goto|target|r|u)$"
+)
+_API_PATH_RE = re.compile(r"(?i)/(?:api|rest|graphql|v\d{1,2})(?:/|$|\?)")
+
+
+def _query_pairs(url: str) -> list[tuple[str, str]]:
+    return parse_qsl(urlparse(url).query, keep_blank_values=True)
 
 
 # ── OpenAPI / Swagger ───────────────────────────────────────────────

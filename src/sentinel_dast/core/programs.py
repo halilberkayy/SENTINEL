@@ -25,8 +25,11 @@ Files live at ``config/programs/<id>.yml``. The format is intentionally small:
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import re
+import socket
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -54,6 +57,128 @@ def _clean_host(value: str) -> str:
     return text.rstrip(".")
 
 
+def _network(value: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None:
+    """A CIDR range or single address (``10.0.0.0/8``, ``192.0.2.7``, ``2001:db8::/32``), else None."""
+    text = str(value).strip()
+    if "/" not in text and not _IP_RE.match(text) and ":" not in text:
+        return None
+    try:
+        return ipaddress.ip_network(text, strict=False)
+    except ValueError:
+        return None
+
+
+def _address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        return _canonical(ipaddress.ip_address(host.strip("[]")))
+    except ValueError:
+        return None
+
+
+def _target_host(target: str) -> str:
+    """Host of a URL or bare host, keeping IPv6 literals intact."""
+    text = str(target).strip()
+    if "://" in text:
+        parsed = urlparse(text)
+        return (parsed.hostname or "").lower().rstrip(".")
+    if text.startswith("[") and "]" in text:
+        return text[1 : text.index("]")].lower()
+    if _address(text) is not None:
+        return text.lower()
+    return _clean_host(text)
+
+
+_RESOLVE_TTL = 60.0
+_RESOLVE_MAX = 2048
+_resolve_cache: dict[str, tuple[float, tuple[str, ...]]] = {}
+
+
+def _resolve(host: str) -> tuple[str, ...]:
+    """Every address a hostname resolves to, cached for a minute; empty on failure.
+
+    This is the pre-flight check. The HTTP client's resolver applies the same
+    ranges at connection time, so a name that re-resolves later is still caught.
+    """
+    now = time.monotonic()
+    cached = _resolve_cache.get(host)
+    if cached and cached[0] > now:
+        return cached[1]
+    try:
+        infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+        addresses = tuple(dict.fromkeys(str(info[4][0]) for info in infos))
+    except (OSError, UnicodeError):
+        addresses = ()
+    if len(_resolve_cache) >= _RESOLVE_MAX:
+        _resolve_cache.clear()
+    _resolve_cache[host] = (now + _RESOLVE_TTL, addresses)
+    return addresses
+
+
+def _canonical(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    """The IPv4 address an IPv6 form embeds (::ffff:a.b.c.d, 6to4, Teredo), else the address itself."""
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return ip.ipv4_mapped
+        if ip.sixtofour is not None:
+            return ip.sixtofour
+        if ip.teredo is not None:
+            return ip.teredo[1]
+    return ip
+
+
+_CIDR_PREFIX_RE = re.compile(r"^\s*\[?[0-9a-fA-F:.]+\]?\s*/")
+_IPV4_DASH_RE = re.compile(r"^\s*[\d.]+\s*-\s*[\d.]+\s*$")
+_IPV6_LIKE_RE = re.compile(r"^\s*\[?[0-9a-fA-F:]+\]?\s*(-\s*\[?[0-9a-fA-F:]+\]?\s*)?$")
+_DOTTED_DIGITS_RE = re.compile(r"^\s*[\d.]+\s*$")
+
+
+def _looks_like_range(value: str) -> bool:
+    """Written as an address or range (CIDR, a-b, IPv6, dotted digits), so it must
+    parse as one rather than pass as a host name. Host names never match."""
+    text = str(value)
+    return bool(
+        _CIDR_PREFIX_RE.match(text)
+        or _IPV4_DASH_RE.match(text)
+        or (":" in text and _IPV6_LIKE_RE.match(text))
+        or _DOTTED_DIGITS_RE.match(text)
+    )
+
+
+def _networks(value: str) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    """CIDR, single address or a dash range (10.0.0.1-10.0.0.50) as networks; [] if none."""
+    text = str(value).strip()
+    network = _network(text)
+    if network is not None:
+        return [network]
+    if "-" in text and "/" not in text:
+        first, _, last = (part.strip().strip("[]") for part in text.partition("-"))
+        try:
+            start, end = ipaddress.ip_address(first), ipaddress.ip_address(last)
+        except ValueError:
+            return []
+        if isinstance(start, ipaddress.IPv4Address) and isinstance(end, ipaddress.IPv4Address) and start <= end:
+            return list(ipaddress.summarize_address_range(start, end))
+        if isinstance(start, ipaddress.IPv6Address) and isinstance(end, ipaddress.IPv6Address) and start <= end:
+            return list(ipaddress.summarize_address_range(start, end))
+        return []
+    return []
+
+
+def _ip_entry(value: object) -> str:
+    return str(value).strip()
+
+
+def _ipv4_of_mapped_network(
+    network: ipaddress.IPv4Network | ipaddress.IPv6Network,
+) -> ipaddress.IPv4Network | None:
+    """``::ffff:10.0.0.0/104`` as ``10.0.0.0/8``; None for anything else."""
+    if isinstance(network, ipaddress.IPv6Network) and network.prefixlen >= 96:
+        mapped = network.network_address.ipv4_mapped
+        if mapped is not None:
+            return ipaddress.ip_network(f"{mapped}/{network.prefixlen - 96}", strict=False)  # type: ignore[return-value]
+    return None
+
+
 def _valid_host(value: str) -> bool:
     if not value or " " in value:
         return False
@@ -76,7 +201,7 @@ class Scope:
             domains=sorted({_clean_host(d) for d in self.domains if d}),
             wildcards=sorted({_clean_host(w) for w in self.wildcards if w}),
             urls=sorted({u.strip() for u in self.urls if u.strip()}),
-            ips=sorted({i.strip() for i in self.ips if i.strip()}),
+            ips=sorted({_ip_entry(n) for i in self.ips if str(i).strip() for n in (_networks(i) or [str(i).strip()])}),
         )
 
     @property
@@ -132,6 +257,8 @@ class Program:
     scope: Scope = field(default_factory=Scope)
     exclusions: list[str] = field(default_factory=list)
     required_headers: dict[str, str] = field(default_factory=dict)
+    # The program's request ceiling in requests per second (0: none stated).
+    rate_limit: float = 0.0
     notes: str = ""
     source_path: str = ""
 
@@ -140,33 +267,72 @@ class Program:
         """
         Return ``(in_scope, reason)`` for a URL or hostname.
 
-        Exclusions are checked first: programs routinely exclude a host that a
-        wildcard would otherwise cover, and the exclusion is what counts.
+        Exclusions win over a wildcard that covers the same host. Excluded CIDR
+        ranges are checked last, and only for a host already in scope, so a name
+        outside the program is never looked up.
         """
-        host = _clean_host(target)
+        host = _target_host(target)
         if not host:
             return False, "target has no host"
 
         for pattern in self.exclusions:
-            if host_matches(pattern, host):
+            if _network(pattern) is None and host_matches(pattern, host):
                 return False, f"{host} is explicitly excluded by the program ({pattern})"
 
+        address = _address(host)
+        in_scope, reason = self._scope_match(host, address)
+        if not in_scope:
+            return False, reason
+
+        if self.excluded_ranges():
+            # A hostname is checked by what it resolves to. If it does not resolve,
+            # the request could not be sent anyway, and refusing is the safe answer.
+            addresses = [str(address)] if address is not None else list(_resolve(host))
+            if not addresses:
+                return False, f"{host} does not resolve, so the program's excluded ranges cannot be checked"
+            if not all(self.address_allowed(value) for value in addresses):
+                return False, f"{host} resolves into a range the program excludes"
+        return True, reason
+
+    def _scope_match(
+        self, host: str, address: ipaddress.IPv4Address | ipaddress.IPv6Address | None
+    ) -> tuple[bool, str]:
         for pattern in self.scope.wildcards:
             if host_matches(pattern, host):
                 return True, f"{host} matches wildcard {pattern}"
         for domain in self.scope.domains:
             if host_matches(domain, host):
                 return True, f"{host} matches domain {domain}"
-        for ip in self.scope.ips:
-            if host == ip:
-                return True, f"{host} is a listed IP"
+        if address is not None:
+            for entry in self.scope.ips:
+                listed = _network(entry)
+                if listed is not None and address in listed:
+                    return True, f"{host} is inside the listed range {entry}"
         for url in self.scope.urls:
             if _clean_host(url) == host:
                 return True, f"{host} is a listed URL host"
-
         if self.scope.is_empty:
             return False, "program defines no scope"
         return False, f"{host} is outside the program scope"
+
+    def excluded_ranges(self) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+        ranges: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+        for entry in self.exclusions:
+            for network in _networks(entry):
+                ranges.append(network)
+                mapped = _ipv4_of_mapped_network(network)
+                if mapped is not None:
+                    ranges.append(mapped)
+        return ranges
+
+    def address_allowed(self, value: str) -> bool:
+        """False when an IP address, as given or as the IPv4 address it embeds, is in an excluded range."""
+        try:
+            raw = ipaddress.ip_address(str(value).split("%", 1)[0])
+        except ValueError:
+            return False
+        candidates = {raw, _canonical(raw)}
+        return not any(c.version == n.version and c in n for c in candidates for n in self.excluded_ranges())
 
     def scope_domains_for_scanner(self) -> list[str]:
         """Extra domains the HTTP client may follow, in its ``*.example.com`` form."""
@@ -181,8 +347,8 @@ class Program:
         return list(dict.fromkeys(extra))
 
     def is_excluded(self, target: str) -> bool:
-        host = _clean_host(target)
-        return any(host_matches(pattern, host) for pattern in self.exclusions)
+        allowed, reason = self.allows(target)
+        return not allowed and ("exclude" in reason or "does not resolve" in reason)
 
     # ── Serialisation ───────────────────────────────────────────────
     def to_dict(self) -> dict[str, Any]:
@@ -196,6 +362,7 @@ class Program:
             "scope": self.scope.to_dict(),
             "exclusions": list(self.exclusions),
             "required_headers": dict(self.required_headers),
+            "rate_limit": self.rate_limit,
             "notes": self.notes,
             "source_path": self.source_path,
         }
@@ -216,6 +383,8 @@ class Program:
             payload["exclusions"] = list(self.exclusions)
         if self.required_headers:
             payload["required_headers"] = dict(self.required_headers)
+        if self.rate_limit:
+            payload["rate_limit"] = self.rate_limit
         if self.notes:
             payload["notes"] = self.notes
         return payload
@@ -225,6 +394,61 @@ class Program:
             f"{self.name} ({self.platform}) · {len(self.scope.domains)} domain(s), "
             f"{len(self.scope.wildcards)} wildcard(s), {len(self.exclusions)} exclusion(s)"
         )
+
+
+_HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}$")
+# Headers a program file must never set: they decide where a request goes, how
+# it is framed or whose session it carries.
+_FORBIDDEN_HEADERS = {
+    "host",
+    "content-length",
+    "transfer-encoding",
+    "connection",
+    "upgrade",
+    "te",
+    "trailer",
+    "cookie",
+    "authorization",
+    "forwarded",
+    "x-http-method-override",
+    "x-rewrite-url",
+    "x-method-override",
+    "x-http-method",
+    "x-real-ip",
+    "x-client-ip",
+    "true-client-ip",
+    "cf-connecting-ip",
+    "x-host",
+    "x-original-host",
+}
+_FORBIDDEN_PREFIXES = ("proxy-", "x-forwarded-", "x-original-")
+
+# Headers an import may apply without the operator: User-Agent and researcher
+# identification headers. Anything else a platform or a brief asks for goes into
+# the notes, because a denylist cannot know every header a proxy trusts.
+_IMPORT_HEADER_RE = re.compile(
+    r"^(?:user-agent|x-(?:[a-z0-9-]*-)?(?:bug-?bounty|hackerone|h1|intigriti|bugcrowd|yeswehack|ywh|"
+    r"researcher|hacker|pentest|security-research|program|engagement|test-?run|tester|scanner|audit)"
+    r"(?:-[a-z0-9-]+)?)$",
+    re.I,
+)
+
+
+def import_header_allowed(name: str, value: str) -> bool:
+    """True for a header an import may apply as is (identification only)."""
+    return not header_problem(name, value) and bool(_IMPORT_HEADER_RE.match(name))
+
+
+def header_problem(name: str, value: str) -> str:
+    """Why a required header cannot be applied, or "" when it can."""
+    if not _HEADER_NAME_RE.match(name):
+        return "not a valid header name"
+    lowered = name.lower()
+    if lowered in _FORBIDDEN_HEADERS or lowered.startswith(_FORBIDDEN_PREFIXES):
+        return "this header changes routing, framing or identity and is not set from a program file"
+    if any(ch in value for ch in "\r\n\x00"):
+        return "the value contains a line break or NUL"
+    return ""
 
 
 def program_from_dict(raw: dict[str, Any], *, source_path: str = "") -> Program:
@@ -255,8 +479,8 @@ def program_from_dict(raw: dict[str, Any], *, source_path: str = "") -> Program:
         if not _valid_host(item):
             raise ProgramError(f"invalid scope host {item!r}")
     for item in scope.ips:
-        if not _IP_RE.match(item):
-            raise ProgramError(f"invalid IP {item!r}")
+        if _network(item) is None:
+            raise ProgramError(f"invalid IP or CIDR range {item!r}")
     if scope.is_empty:
         raise ProgramError("program scope is empty: add domains, wildcards, urls or ips")
 
@@ -275,10 +499,30 @@ def program_from_dict(raw: dict[str, Any], *, source_path: str = "") -> Program:
     headers = raw.get("required_headers") or {}
     if not isinstance(headers, dict):
         raise ProgramError("'required_headers' must be a mapping")
+    for header_name, header_value in headers.items():
+        problem = header_problem(str(header_name), str(header_value))
+        if problem:
+            raise ProgramError(f"required header {header_name!r}: {problem}")
+    rate_limit = _number(raw.get("rate_limit"))
+    if rate_limit < 0 or rate_limit > 1000:
+        raise ProgramError("'rate_limit' must be between 0 and 1000 requests per second")
 
-    exclusions = [_clean_host(e) for e in (raw.get("exclusions") or []) if str(e).strip()]
+    exclusions: list[str] = []
+    for entry in raw.get("exclusions") or []:
+        if not str(entry).strip():
+            continue
+        networks = _networks(str(entry))
+        if networks:
+            # CIDR, single addresses and dash ranges become ipaddress networks; a
+            # host is normalised (which would cut "10.0.0.0/8" to "10.0.0.0").
+            exclusions.extend(str(n) for n in networks)
+            continue
+        if _looks_like_range(str(entry)):
+            # "10.0.0.0/33" or "10.0.0.9-10.0.0.1" must not pass as a host name.
+            raise ProgramError(f"invalid address range in exclusions: {entry!r}")
+        exclusions.append(_clean_host(entry))
     for pattern in exclusions:
-        if not _valid_host(pattern):
+        if _network(pattern) is None and not _valid_host(pattern):
             raise ProgramError(f"invalid exclusion {pattern!r}")
 
     return Program(
@@ -293,6 +537,7 @@ def program_from_dict(raw: dict[str, Any], *, source_path: str = "") -> Program:
         scope=scope,
         exclusions=sorted(set(exclusions)),
         required_headers={str(k): str(v) for k, v in headers.items() if k},
+        rate_limit=rate_limit,
         notes=str(raw.get("notes") or ""),
         source_path=source_path,
     )

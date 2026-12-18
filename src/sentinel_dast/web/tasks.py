@@ -143,6 +143,16 @@ async def run_scan_task(scan_id: str, url: str, modules: list[str], auto: bool =
         except Exception as alert_error:
             logger.warning(f"Alerting step failed: {alert_error}")
 
+        # ── SIEM export: every finding as one event (Splunk / Elastic / JSONL) ──
+        try:
+            from sentinel_dast.core.siem import export_findings
+
+            siem_status = await export_findings(results, url, scan_id=scan_id)
+            if siem_status:
+                await scan_manager.broadcast({"type": "siem", "scan_id": scan_id, "status": siem_status})
+        except Exception as siem_error:  # noqa: BLE001 - export must not fail the scan
+            logger.warning(f"SIEM export failed: {siem_error}")
+
         from sentinel_dast.reporting.ai_narrator import is_external_ai_opt_in_enabled
 
         await scan_manager.broadcast(
@@ -230,20 +240,23 @@ async def _run_tool_task(
             bind_url = target if "://" in target else f"https://{target}"
             http_client.bind_scope(bind_url)
             await http_client.start()
-            scanner: Any = scanner_class(config, http_client)
-            if tool == "nmap":
-                result = await scanner.scan(target, profile=profile)
-            elif tool == "nuclei":
-                result = await scanner.scan(
-                    target, severity=profile or "critical,high,medium,low", tags=options.get("tags") or None
-                )
-            elif tool == "ffuf":
-                result = await scanner.scan(
-                    target, wordlist=options.get("wordlist"), threads=int(options.get("threads") or 20)
-                )
-            else:
-                result = await scanner.scan(target)
-            await http_client.close()
+            try:
+                scanner: Any = scanner_class(config, http_client)
+                if tool == "nmap":
+                    result = await scanner.scan(target, profile=profile)
+                elif tool == "nuclei":
+                    result = await scanner.scan(
+                        target, severity=profile or "critical,high,medium,low", tags=options.get("tags") or None
+                    )
+                elif tool == "ffuf":
+                    result = await scanner.scan(
+                        target, wordlist=options.get("wordlist"), threads=int(options.get("threads") or 20)
+                    )
+                else:
+                    result = await scanner.scan(target)
+            finally:
+                # Close the session even when the tool raises, or every failed run leaks one.
+                await http_client.close()
 
             if scan_id in scan_manager.active_scans:
                 scan_manager.active_scans[scan_id]["status"] = "completed"

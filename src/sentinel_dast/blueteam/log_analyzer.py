@@ -25,15 +25,85 @@ _COMBINED_LOG_RE = re.compile(
     r'(?P<status>\d{3})\s+(?P<bytes>\S+)(?:\s+"(?P<referer>[^"]*)"\s+"(?P<ua>[^"]*)")?'
 )
 
-_ATTACK_SIGNATURES: list[tuple[str, str, str, str, re.Pattern[str]]] = [
+# Parameter names that usually carry a redirect target. The log analyzer only
+# alerts, so OAuth's redirect_uri and callback are included; the generated WAF
+# rule blocks and leaves them out (see detection_rules).
+REDIRECT_PARAM_KEYWORDS = (
+    "url",
+    "uri",
+    "next",
+    "redirect",
+    "return",
+    "dest",
+    "continue",
+    "goto",
+    "target",
+    "forward",
+    "callback",
+)
+_ABSOLUTE_TARGET_PREFIXES = ("http:", "https:", "//", "/\\", "\\")
+
+# A request target longer than this is reported on its own: padding a request
+# is a way to push a payload past inspection limits.
+MAX_PATH_LENGTH = 8192
+
+
+def redirect_targets(path: str, keywords: tuple[str, ...] = REDIRECT_PARAM_KEYWORDS) -> list[str]:
+    """Absolute URLs found in redirect-style query parameters of ``path``.
+
+    Parsed rather than matched with a regex: log lines are attacker-controlled,
+    and this stays linear in the length of the line with no length cut-off.
+    """
+    from urllib.parse import parse_qsl
+
+    query = path.split("?", 1)[1] if "?" in path else ""
+    targets = []
+    for name, value in parse_qsl(query, keep_blank_values=True):
+        lowered = name.lower()
+        if any(keyword in lowered for keyword in keywords) and value.lstrip().lower().startswith(
+            _ABSOLUTE_TARGET_PREFIXES
+        ):
+            targets.append(value.strip())
+    return targets
+
+
+class _RedirectMatcher:
+    """Duck-types ``re.Pattern.search`` for the signature table."""
+
+    def search(self, path: str) -> bool:
+        return bool(redirect_targets(path))
+
+
+_ATTACK_SIGNATURES: list[tuple[str, str, str, str, re.Pattern[str] | _RedirectMatcher]] = [
     (
         "SQL Injection Probe",
         "high",
         "T1190",
         "sqli",
         re.compile(
-            r"(?i)(union\s+select|or\s+1\s*=\s*1|sleep\(\d+\)|benchmark\(|information_schema|'--|\bwaitfor\s+delay)"
+            r"(?i)(union\s+(?:all\s+)?select|or\s+1\s*=\s*1|sleep\(\d+\)|benchmark\(|information_schema|'--"
+            r"|\bwaitfor\s+delay|extractvalue\s*\(|updatexml\s*\(|pg_sleep\s*\(|'\s*(?:and|or)\s+[\w'(]"
+            r"|\(\s*select\b|\bselect\s+(?:version|user|database|current_user|@@\w+)\b|['\")]\s*--)"
         ),
+    ),
+    (
+        "Server-Side Template Injection Probe",
+        "high",
+        "T1190",
+        "ssti",
+        # Opening delimiters only: requiring the closing brace means a gap to
+        # match, which is either unbounded (backtracking) or bounded (evadable).
+        re.compile(r"(?i)(\{\{|\$\{|<%=|#\{|__(?:class|globals|builtins|subclasses|mro)__)"),
+    ),
+    (
+        "Open Redirect Probe",
+        "low",
+        "T1566.002",
+        "open_redirect",
+        # An absolute URL in a redirect parameter. Legitimate flows do this too
+        # (return URLs, OAuth redirect_uri), so pass the site's own hosts as
+        # redirect_allow_hosts to keep only redirects that leave them.
+        _RedirectMatcher(),
     ),
     (
         "Cross-Site Scripting (XSS) Probe",
@@ -61,7 +131,24 @@ _ATTACK_SIGNATURES: list[tuple[str, str, str, str, re.Pattern[str]]] = [
         "critical",
         "T1552.005",
         "ssrf",
-        re.compile(r"(?i)(169\.254\.169\.254|metadata\.google\.internal|100\.100\.100\.200|gopher://)"),
+        re.compile(
+            r"(?i)(169\.254\.169\.254|metadata\.google\.internal|100\.100\.100\.200|"
+            r"(?:file|gopher|dict|ldap|jar)://|=\s*https?://(?:127\.|localhost\b|0\.0\.0\.0|\[::))"
+        ),
+    ),
+    (
+        "NoSQL Operator Injection Attempt",
+        "high",
+        "T1190",
+        "nosqli",
+        re.compile(r"(?i)\$(?:ne|gt|gte|lt|lte|nin|regex|where|exists|expr)\b"),
+    ),
+    (
+        "CRLF / Header Injection Attempt",
+        "medium",
+        "T1190",
+        "crlf",
+        re.compile("[\r\n\u560a\u560d]"),
     ),
     (
         "Sensitive File / Webshell Access Attempt",
@@ -130,11 +217,29 @@ def _parse_log_line(line: str) -> dict[str, Any] | None:
     }
 
 
+def redirect_leaves_allowed_hosts(path: str, allow_hosts: set[str]) -> bool:
+    """True if any redirect parameter in ``path`` points outside ``allow_hosts`` (and their subdomains)."""
+    from urllib.parse import urlsplit
+
+    for target in redirect_targets(path):
+        value = target.replace("\\", "/")
+        host = (urlsplit(value if "://" in value else "http:" + value.lstrip(":")).hostname or "").lower()
+        if not host or not any(host == h or host.endswith("." + h) for h in allow_hosts):
+            return True
+    return False
+
+
 def analyze_access_logs(
     log_text: str,
     brute_force_threshold: int = 10,
+    redirect_allow_hosts: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Analyze Apache/Nginx or JSON access logs for active attacks and suspicious IPs."""
+    """Analyze Apache/Nginx or JSON access logs for active attacks and suspicious IPs.
+
+    ``redirect_allow_hosts``: the site's own host names. Redirect parameters that
+    point at them are normal; only redirects leaving them raise an alert.
+    """
+    allow_hosts = {h.strip().lower() for h in (redirect_allow_hosts or []) if h.strip()}
     parsed_lines = 0
     ip_total: Counter[str] = Counter()
     ip_errors: Counter[str] = Counter()
@@ -161,24 +266,28 @@ def analyze_access_logs(
             if ua_match:
                 ip_scanner_ua[ip].add(ua_match.group(1).lower())
 
-        for title, severity, mitre_id, category, pattern in _ATTACK_SIGNATURES:
-            if pattern.search(path):
-                key = (ip, category)
-                bucket = attack_buckets.setdefault(
-                    key,
-                    {
-                        "title": title,
-                        "category": category,
-                        "severity": severity,
-                        "mitre_id": mitre_id,
-                        "ip": ip,
-                        "count": 0,
-                        "samples": [],
-                    },
-                )
-                bucket["count"] += 1
-                if len(bucket["samples"]) < 5 and path not in bucket["samples"]:
-                    bucket["samples"].append(path[:200])
+        hits = [(t, sev, m, c) for t, sev, m, c, pattern in _ATTACK_SIGNATURES if pattern.search(path)]
+        if len(path) > MAX_PATH_LENGTH:
+            hits.append(("Oversized Request Line", "low", "T1190", "oversized_request"))
+        for title, severity, mitre_id, category in hits:
+            if category == "open_redirect" and allow_hosts and not redirect_leaves_allowed_hosts(path, allow_hosts):
+                continue
+            key = (ip, category)
+            bucket = attack_buckets.setdefault(
+                key,
+                {
+                    "title": title,
+                    "category": category,
+                    "severity": severity,
+                    "mitre_id": mitre_id,
+                    "ip": ip,
+                    "count": 0,
+                    "samples": [],
+                },
+            )
+            bucket["count"] += 1
+            if len(bucket["samples"]) < 5 and path not in bucket["samples"]:
+                bucket["samples"].append(path[:200])
 
     alerts: list[LogAlert] = []
     malicious_ips: set[str] = set()

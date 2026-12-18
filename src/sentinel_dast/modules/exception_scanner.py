@@ -9,9 +9,17 @@ import re
 from typing import Any
 from urllib.parse import urljoin
 
-from .base_scanner import BaseScanner
+from .base_scanner import BaseScanner, response_text
 
 logger = logging.getLogger(__name__)
+
+
+def _mask(value: str) -> str:
+    """Keep the key and the first and last two characters of the value."""
+    key, sep, secret = value.partition("=") if "=" in value else value.partition(":")
+    secret = secret.strip().strip("'\"")
+    shown = f"{secret[:2]}...{secret[-2:]}" if len(secret) > 6 else "***"
+    return f"{key.strip()}{sep} {shown}" if sep else "***"
 
 
 class ExceptionScanner(BaseScanner):
@@ -195,6 +203,7 @@ class ExceptionScanner(BaseScanner):
             # Non-existent paths
             (urljoin(url, "/nonexistent_path_12345"), "GET", None),
             (urljoin(url, "/api/v999/test"), "GET", None),
+            (urljoin(url, "/rest/sentinel-unknown-route"), "GET", None),
             (urljoin(url, "/.git/config"), "GET", None),
             # Malformed requests
             (url, "GET", {"id": "'; DROP TABLE--"}),
@@ -210,9 +219,11 @@ class ExceptionScanner(BaseScanner):
                 else:
                     response = await self.http_client.post(test_url, data=params)
 
-                if response:
-                    content = response.text if hasattr(response, "text") else str(response.content)
-                    await self._analyze_error_response(test_url, content, response.status_code)
+                # Only an error response counts: an ordinary page that happens to
+                # contain "token: ..." in inline script is not an error disclosure.
+                if response and response.status >= 400:
+                    content = await response_text(response, limit=20_000)  # bounded: regexes below run on it
+                    await self._analyze_error_response(test_url, content, response.status)
 
             except Exception as e:
                 logger.debug(f"Error testing exception handling for {test_url}: {e}")
@@ -233,7 +244,10 @@ class ExceptionScanner(BaseScanner):
                             "description": f"Error response contains sensitive {category} information",
                             "url": url,
                             "status_code": status_code,
-                            "evidence": matches[:3],  # First 3 matches
+                            # Credential matches are masked: the finding must not become a second leak.
+                            "evidence": [
+                                _mask(str(m)) if category == "credentials" else str(m)[:200] for m in matches[:3]
+                            ],
                             "cwe": "CWE-209",
                             "owasp": "A10:2025 Mishandling of Exceptional Conditions",
                             "remediation": "Implement custom error pages that do not reveal technical details. "
@@ -266,11 +280,11 @@ class ExceptionScanner(BaseScanner):
             # Test with completely empty request
             try:
                 response = await self.http_client.post(test_url, json={})
-                if response and response.status_code in [200, 500]:
-                    content = response.text if hasattr(response, "text") else ""
+                if response and response.status in [200, 500]:
+                    content = await response_text(response, limit=20_000)  # bounded: regexes below run on it
 
                     # Check for improper handling
-                    if response.status_code == 500:
+                    if response.status == 500:
                         self.vulnerabilities.append(
                             {
                                 "type": "missing_param_handling",
@@ -327,7 +341,7 @@ class ExceptionScanner(BaseScanner):
                 try:
                     response = await self.http_client.get(test_url, headers=headers)
 
-                    if response and response.status_code == 200:
+                    if response and response.status == 200:
                         self.vulnerabilities.append(
                             {
                                 "type": "fail_open",
@@ -362,8 +376,8 @@ class ExceptionScanner(BaseScanner):
                 response = await self.http_client.post(url, json=payload, timeout=10)
 
                 # If server doesn't limit, it might be vulnerable
-                if response and response.status_code != 413:  # Not "Payload Too Large"
-                    content = response.text if hasattr(response, "text") else ""
+                if response and response.status != 413:  # Not "Payload Too Large"
+                    content = await response_text(response, limit=20_000)  # bounded: regexes below run on it
 
                     if "memory" in content.lower() or "heap" in content.lower():
                         self.vulnerabilities.append(
@@ -417,8 +431,8 @@ class ExceptionScanner(BaseScanner):
                 headers = {"Content-Type": content_type} if content_type else {}
                 response = await self.http_client.post(url, data='{"test": "data"}', headers=headers)
 
-                if response and response.status_code == 500:
-                    content = response.text if hasattr(response, "text") else ""
+                if response and response.status == 500:
+                    content = await response_text(response, limit=20_000)  # bounded: regexes below run on it
 
                     # Check for unhandled exception indicators
                     for pattern in self.sensitive_patterns["stack_trace"]:
@@ -446,7 +460,7 @@ class ExceptionScanner(BaseScanner):
             try:
                 response = await self.http_client.request(method, url)
 
-                if response and response.status_code == 500:
+                if response and response.status == 500:
                     self.vulnerabilities.append(
                         {
                             "type": "method_exception",

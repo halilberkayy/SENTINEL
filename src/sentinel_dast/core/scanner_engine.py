@@ -2,6 +2,7 @@
 
 import asyncio
 import importlib
+import json
 import logging
 import pkgutil
 import time
@@ -17,6 +18,7 @@ from .chain_analyzer import ChainAnalyzer
 from .config import Config
 from .exceptions import LicenseError, ScannerException
 from .http_client import HTTPClient, detect_block_reason
+from .login import FormLogin, perform_form_login
 from .orchestration import extract_signals, plan_followups
 from .security.licensing import (
     DEFENSIVE_MODULES,
@@ -42,6 +44,41 @@ class ScanResult:
     timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
     duration: float = 0.0
     risk_level: str = "unknown"
+
+
+# Modules that resolve and connect without the shared HTTP client (raw sockets,
+# their own sessions or an external binary). Connection-time scope checks do not
+# reach them.
+OWN_CONNECTION_MODULES = frozenset(
+    {
+        "port_scanner",
+        "protocol_scanner",
+        "recursive_scanner",
+        "nmap_scanner",
+        "gobuster_scanner",
+        "nikto_scanner",
+        "nuclei_scanner",
+        "ffuf_scanner",
+    }
+)
+
+# Modules that test the one URL they are given and never read the injection
+# surface. With crawling on they also run against a few URLs from the site map,
+# picked for what each looks for; otherwise a crawl scan from the home page
+# would never point them at an API route or a parameterised link.
+PAGE_MODULE_TARGETS: dict[str, str] = {
+    "open_redirect": "redirect",
+    "exception_scanner": "query",
+    "cors_scanner": "api",
+    "csrf_scanner": "forms",
+}
+
+
+def _with_url(vuln: Any, url: str) -> Any:
+    """The finding with ``url`` set when the module left it out."""
+    if isinstance(vuln, dict) and not vuln.get("url"):
+        return {**vuln, "url": url}
+    return vuln
 
 
 # ── Lazy Module Registry ──────────────────────────────────────────────
@@ -108,6 +145,7 @@ MODULE_REGISTRY: dict[str, tuple[str, str]] = {
     # Bug-bounty essentials.
     "subdomain_takeover": ("sentinel_dast.modules.subdomain_takeover_scanner", "SubdomainTakeoverScanner"),
     "idor_scanner": ("sentinel_dast.modules.idor_scanner", "IDORScanner"),
+    "bola_scanner": ("sentinel_dast.modules.bola_scanner", "BOLAScanner"),
     "blind_xss": ("sentinel_dast.modules.blind_xss_scanner", "BlindXSSScanner"),
     "cache_poisoning": ("sentinel_dast.modules.cache_poisoning_scanner", "CachePoisoningScanner"),
     "oauth_scanner": ("sentinel_dast.modules.oauth_scanner", "OAuthScanner"),
@@ -160,6 +198,9 @@ class ScannerEngine:
         # Optional host predicate applied on top of scope_domains (bug bounty
         # program exclusions). Every request and redirect hop must pass it.
         self.scope_filter: Callable[[str], bool] | None = None
+        # Predicate over resolved IP addresses (a program's excluded CIDR ranges),
+        # enforced by the HTTP client's resolver when connections are made.
+        self.address_filter: Callable[[str], bool] | None = None
         self.semaphore = asyncio.Semaphore(config.scanner.concurrent_requests)
         self.results: list[ScanResult] = []
         self.start_time: datetime | None = None
@@ -169,6 +210,17 @@ class ScannerEngine:
         self.enable_dynamic_discovery = enable_dynamic_discovery
         # When True, surface discovery follows same-host links and form actions.
         self.crawl = False
+        # Optional form login run before the preflight; its session cookies are
+        # attached to every in-scope request. A failed login aborts the scan.
+        self.form_login: FormLogin | None = None
+        # Second account for two-role authorisation checks (bola_scanner): static
+        # headers/cookies, a form login with the same login page, or both.
+        self.alt_auth_headers: dict[str, str] = {}
+        self.alt_auth_cookies: dict[str, str] = {}
+        self.alt_login: FormLogin | None = None
+        self._alt_client: HTTPClient | None = None
+        # OpenAPI / Swagger, HAR or Burp XML files whose requests seed the surface.
+        self.import_files: list[str] = []
 
         # Lazy module cache: modules are instantiated on first use
         self._module_cache: dict[str, BaseScanner] = {}
@@ -325,11 +377,32 @@ class ScannerEngine:
             raise ScannerException(f"Permission denied: Target '{url}' is blacklisted or not in whitelist.")
 
         self.http_client.bind_scope(url, self.scope_domains)
+        if self.import_files:
+            from .imports import load_seed_file
+
+            seed_points: list[Any] = []
+            seed_routes: list[str] = []
+            for path in self.import_files:
+                points, routes = load_seed_file(path, url)
+                seed_points.extend(points)
+                seed_routes.extend(routes)
+            self.http_client.seed_points = seed_points
+            self.http_client.seed_routes = seed_routes
+            logger.info(
+                "Imported %d input(s) and %d route(s) from %d file(s)",
+                len(seed_points),
+                len(seed_routes),
+                len(self.import_files),
+            )
         if self.scope_filter is not None:
             self.http_client.restrict_scope(self.scope_filter)
+        if self.address_filter is not None:
+            self.http_client.restrict_addresses(self.address_filter)
         # Modules read this flag when they map the injection surface.
         self.crawl = crawl
         self.http_client._crawl = getattr(self.http_client, "_crawl", False) or crawl
+        # One site map per scan: never reuse a crawl (or its task) from an earlier run.
+        self.http_client._site_maps = {}
 
         if module_names:
             active_module_ids = module_names
@@ -372,6 +445,15 @@ class ScannerEngine:
 
         try:
             await self.http_client.start()
+
+            if self.form_login is not None:
+                await perform_form_login(self.http_client, self.form_login)
+            if self.alt_login is not None or self.alt_auth_headers or self.alt_auth_cookies:
+                self._alt_client = self.http_client.with_identity(self.alt_auth_headers, self.alt_auth_cookies)
+                await self._alt_client.start()
+                if self.alt_login is not None:
+                    await perform_form_login(self._alt_client, self.alt_login)
+                self.http_client.alt_identity = self._alt_client
 
             # Preflight: if the target serves a WAF/bot-challenge or hard block,
             # every module would just analyze that protection page and report its
@@ -479,6 +561,9 @@ class ScannerEngine:
                     logger.info(f"Chain Analysis added {len(chains)} complex findings.")
 
         finally:
+            if self._alt_client is not None:
+                await self._alt_client.close()
+                self._alt_client = None
             await self.http_client.close()
             # The client may have been replaced with a stub (tests, plugins); close it too.
             closer = getattr(self.http_client, "close", None)
@@ -495,6 +580,20 @@ class ScannerEngine:
 
     async def _run_module(self, module_id: str, url: str, progress_callback: Callable | None) -> ScanResult:
         """Run an individual module with timing and error isolation."""
+        if (self.scope_filter is not None or self.address_filter is not None) and module_id in OWN_CONNECTION_MODULES:
+            # These modules resolve and connect on their own (raw sockets or an
+            # external tool): the program's host exclusions, excluded ranges,
+            # redirect checks and rate ceiling all live in the shared HTTP
+            # client and never see their traffic. A program-bound scan skips them.
+            return ScanResult(
+                module_name=module_id,
+                status="Skipped",
+                details=(
+                    "Skipped in a program scan: this module opens its own connections, so the program's "
+                    "exclusions, redirect checks and rate limit cannot be applied to it."
+                ),
+                risk_level="info",
+            )
         module = self.get_module(module_id)
         start = datetime.now(UTC)
 
@@ -503,6 +602,8 @@ class ScannerEngine:
                 progress_callback(module_id, "starting", 0)
 
             raw_result = await module.scan(url, progress_callback)
+            if self.crawl and module_id in PAGE_MODULE_TARGETS:
+                raw_result = await self._scan_crawled(module, module_id, url, raw_result)
             duration = (datetime.now(UTC) - start).total_seconds()
 
             return ScanResult(
@@ -524,6 +625,52 @@ class ScannerEngine:
                 duration=(datetime.now(UTC) - start).total_seconds(),
                 risk_level="unknown",
             )
+
+    async def _scan_crawled(
+        self, module: BaseScanner, module_id: str, url: str, first: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Run a page-level module on the site-map URLs it is suited to and merge the findings."""
+        from .injection import crawl_targets
+
+        merged = dict(first)
+        # Several URLs now feed one result: each finding says which one it is about,
+        # and the same finding on two URLs stays two findings.
+        vulnerabilities = [_with_url(v, url) for v in first.get("vulnerabilities") or []]
+        seen = {json.dumps(v, sort_keys=True, default=str) for v in vulnerabilities}
+        extra = await crawl_targets(self.http_client, url, PAGE_MODULE_TARGETS[module_id])
+        for target in extra:
+            try:
+                result = await module.scan(target, None)
+            except Exception as exc:  # noqa: BLE001 - one crawled URL must not sink the module
+                logger.debug("Module %s failed on crawled URL %s: %s", module_id, target, exc)
+                continue
+            for vuln in result.get("vulnerabilities") or []:
+                vuln = _with_url(vuln, target)
+                key = json.dumps(vuln, sort_keys=True, default=str)
+                if key not in seen:
+                    seen.add(key)
+                    vulnerabilities.append(vuln)
+        merged["vulnerabilities"] = vulnerabilities
+        if extra:
+            evidence = dict(merged.get("evidence") or {})
+            evidence["crawled_targets"] = extra
+            merged["evidence"] = evidence
+        added = len(vulnerabilities) - len(first.get("vulnerabilities") or [])
+        if added:
+            merged["details"] = (
+                f"{merged.get('details') or ''} Crawled URLs: {added} more finding(s) across {len(extra)} URL(s)."
+            ).strip()
+        if vulnerabilities and not first.get("vulnerabilities"):
+            merged["status"] = "Vulnerable"
+            merged["risk_level"] = max(
+                (str(v.get("severity") or "info").lower() for v in vulnerabilities),
+                key=lambda level: (
+                    ["info", "low", "medium", "high", "critical"].index(level)
+                    if level in ("info", "low", "medium", "high", "critical")
+                    else 0
+                ),
+            )
+        return merged
 
     async def get_scan_summary_async(self) -> dict[str, Any]:
         """Generate high-level statistics with async capability for HTTP stats."""

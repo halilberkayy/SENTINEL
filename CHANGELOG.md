@@ -7,6 +7,132 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (discovery round)
+
+- **Discovery measurement** (`scripts/realapp_check.py --discovery`): one crawl scan per
+  app from the home page. Juice Shop 6/7 and DVWA 6/6 at the default 45-second module
+  budget (7/7 and 6/6 at 180 seconds), up from 3/7 and 1/6. CI runs it at >= 75%.
+- **Shared site map** (`injection.crawl_site`): one crawl per scan for every module, up to
+  30 pages, query strings kept, logout and delete links skipped, API routes and
+  parameterised links read from same-origin script bundles.
+- **Page-level modules on crawled URLs**: with crawling on, CORS, error disclosure, open
+  redirect and CSRF also run on site-map URLs suited to each (one per endpoint and
+  parameter set). Their merged findings carry a `url`.
+- **Bugcrowd Hacker API import** (`import-scope --bugcrowd`, `--bugcrowd-region`), written
+  against the published v1 OpenAPI spec. A paused engagement (targets `REDACTED`) is
+  refused; VRT exclusions and safe harbor go into the program notes.
+
+### Fixed (discovery round)
+
+- GET form fields were sent as a request body, which `$_GET` never reads: payloads aimed at
+  any GET form were lost, in targeted scans as well as crawled ones. They now go in the
+  query string.
+- The crawler stopped at 8 pages, cut links at `?` and ran once per module.
+- `_JS_AXIOS_CALL_RE` was dead code ending in a stray `NEXT`; `discover_json_endpoints`
+  now uses it, and axios post/put/patch calls are tested.
+
+### Security (benchmark and integrations round)
+
+- **Dashboard WebSocket took the token in the URL.** URLs end up in proxy and server logs.
+  `POST /api/ws/ticket` now issues a single-use ticket valid for 30 seconds, and `/ws`
+  accepts `?ticket=`. `?token=` still works, with a warning in the log.
+- **Scan history, incidents, engagements and the evidence vault were world-readable.** They
+  are now written atomically with mode 0600 in 0700 directories (`utils/private_files.py`).
+- **ReDoS in the log analyzer.** The new open-redirect signature backtracked quadratically
+  on long hostile request lines (9 KB took 0.12 s and grew with the square), and a first
+  fix that bounded the repeats could be bypassed with padding. Redirect parameters are now
+  parsed instead of matched, the SSTI signature matches opening delimiters only, nothing is
+  truncated, and request lines over 8 KB raise their own "Oversized Request Line" alert.
+  The log and purple endpoints run off the event loop. A 2 MB line is analysed in under 3 s.
+- **The generated open-redirect ModSecurity rule could be bypassed** with a long parameter
+  name. It is now a chained `ARGS` / `MATCHED_VARS_NAMES` rule.
+- **Burp XML import refuses entity declarations and external entities at the parser**
+  (pyexpat handlers), so neither entity expansion nor XXE applies.
+
+### Added (live verification round)
+
+- **Four more lab classes**: SSRF, XXE, NoSQL injection and CRLF injection, each with a
+  safe twin. Benchmark: 12/12 found, 0/12 false positives; purple loop 10/10 observable.
+- **Live WAF check** (`scripts/waf_live_check.py`): the generated rules run in ModSecurity
+  v3 with OWASP CRS. SENTINEL's rules block 11/11 proven attacks and pass 11 of 12
+  ordinary requests; stock CRS at PL1 blocks 7/11.
+- **Live SIEM check** (`scripts/siem_live_check.py`): export to Elasticsearch 9.5.7 and
+  read back, then every Sigma rule compiled by pySigma and run against the lab's raw
+  access log: 10/10 attacks matched, 1/11 ordinary requests flagged.
+- **Wazuh rules** (`deploy/wazuh/sentinel_rules.xml`, `scripts/wazuh_live_check.py`): one
+  rule per severity plus one for a new high or critical finding from sentinel-monitor;
+  8/8 cases as expected in `wazuh-logtest`. Monitor events carry `sentinel.monitor`.
+- **Recall on Juice Shop and DVWA** (`scripts/realapp_check.py`): 7/7 and 6/6 documented
+  weaknesses, up from 3/7 and 4/6 on the first run.
+- **Scheduling templates** for sentinel-monitor (`deploy/monitor/`): systemd service and
+  timer, crontab, Kubernetes CronJob, compose.
+- **External audit anchor** (`SENTINEL_AUDIT_ANCHOR`): each audit row's hash also goes to
+  an append-only file, so a chain rebuilt by someone who can write the database fails
+  verification.
+- **Bug bounty**: CIDR and dash ranges in scope and exclusions, enforced at connection
+  time; `rate_limit` per program; `import-scope --brief` and `--intigriti`.
+
+### Fixed (live verification round)
+
+- A payload was appended as a second copy of an existing parameter; Flask and Django
+  never saw it and Express answered 500. It now replaces the parameter.
+- Form requests dropped the submit button, so PHP forms that check for it ignored every
+  payload.
+- `exception_scanner` and `supply_chain_scanner` never read a response body.
+- ModSecurity refused to load the generated rules (`severity:'HIGH'`); XXE had no rule.
+- The CRLF Sigma rule missed upper-case `%0D` in Elasticsearch, whose wildcards are
+  case-sensitive on keyword fields.
+- NoSQLi missed boolean pairs that do not resemble the baseline; CRLF payloads were
+  double-encoded.
+
+### Security (live verification round)
+
+- Excluded IP ranges are checked against every resolved address when a connection opens,
+  every redirect hop waits on the rate limiter, and IPv4-mapped, 6to4 and Teredo forms
+  cannot slip past an IPv4 exclusion.
+- Program files and imports refuse routing, framing and identity headers.
+- Error bodies are read with a size cap and credential matches are masked in findings.
+
+### Added (benchmark and integrations round)
+
+- **Detection benchmark** (`scripts/benchmark.py`, `benchmarks/lab_app.py`,
+  `docs/BENCHMARK.md`). A loopback-only lab with a vulnerable and a safe twin for eight
+  classes; CI fails below 85% recall or on any false positive.
+- **Purple Team loop** (`blueteam/purple_loop.py`, `sentinel-purple`,
+  `POST /api/v1/blueteam/purple/evaluate`). Replays proven attacks against the access log
+  and reports which ones the log analyzer, Sigma and ModSecurity rules catch. Sigma rules
+  are validated (`validate_sigma_rule`); SSTI and open-redirect detections were added.
+- **Form login before a scan** (`--login-url`, `--login-field name=value|name=env:VAR`,
+  `--login-check`). Hidden inputs such as CSRF tokens travel with the credentials, success
+  is verified, and the login URL must be in scope.
+- **`bola_scanner`** (licensed, registry now 63): replays the first account's object URLs
+  as a second account (`--alt-cookie`, `--alt-bearer`, `--alt-header`,
+  `--alt-login-field`) and anonymously; reports only when the second account gets the
+  owner's view and anonymous requests do not.
+- **Upstream proxy** (`--proxy http://127.0.0.1:8080`, `--insecure`) for Burp Suite, Caido
+  or ZAP. Scope checks still run first.
+- **Surface import** (`--import`): OpenAPI/Swagger (JSON or YAML), HAR and Burp XML seed
+  every module that maps the surface. The existing `points_from_openapi` is now used.
+- **SIEM export** (`core/siem.py`): every finding as one ECS-named event to Splunk HEC,
+  Elasticsearch `_bulk` or a 0600 JSON-lines file for Wazuh, Filebeat or Vector.
+- **SQLite scan store** (`SENTINEL_SCAN_STORE=sqlite`) with a hash-chained audit log and
+  `GET /api/audit`. JSON stays the default; a legacy `scans.json` is imported once.
+- **`sentinel-monitor`**: scheduled scans that alert only on findings new since the last
+  run (`--every 6h`, `--min-severity`, `--fail-on-new`).
+- **Bug bounty**: `sentinel-program import-scope` (HackerOne API or CSV, text lists for
+  other platforms), `report` (HackerOne / Bugcrowd drafts with CVSS, curl PoC and masked
+  credentials, skipping out-of-scope, tentative and already-reported findings), `mark` and
+  `ledger` (per-program duplicate memory).
+
+### Fixed (benchmark and integrations round)
+
+- `open_redirect_scanner` never found anything: it passed httpx's `follow_redirects` to
+  aiohttp (a swallowed `TypeError`) and tested parameters in set order, so the real
+  redirect parameter was often skipped. It now passes `allow_redirects=False` and tests
+  discovered parameters first.
+- Sigma rules used the invalid status `production` and broke on keywords containing `'`.
+- `web/tasks.py` leaked the tool HTTP client when a tool raised.
+
 ### Security
 
 - **Redirects could leave the scope and carry credentials.** The HTTP client let aiohttp

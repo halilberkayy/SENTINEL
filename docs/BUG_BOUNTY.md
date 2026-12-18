@@ -43,6 +43,78 @@ Rules the loader enforces:
 - `example.com.evil.org` and `evilacme.com` do not match `acme.com` (no substring matching).
 - Required headers are sent on every request, so the program's attribution header is never
   forgotten mid-scan.
+- A required header cannot be one that decides routing, framing, client address or
+  identity (`Host`, `Content-Length`, `Transfer-Encoding`, `Cookie`, `Authorization`,
+  `Forwarded`, `X-Forwarded-*`, `X-Real-IP`, `X-Original-*`, `Proxy-*`, method overrides),
+  and a value cannot contain a line break.
+
+### IP ranges and rate limits
+
+Scope `ips` and `exclusions` take addresses, CIDR blocks and dash ranges
+(`10.0.0.1-10.0.0.50`, stored as the CIDR blocks that cover it). Excluded ranges are
+checked twice: when a target is checked, and again when a connection is opened, against
+every address the host name resolves to. A host that resolves into an excluded range gets
+no traffic even if its name is in scope. IPv6 forms of an IPv4 address (`::ffff:10.0.0.1`,
+6to4, Teredo) count as that address. A value written as an address or range that does not
+parse (`10.0.0.0/33`) is refused rather than read as a host name.
+
+```yaml
+rate_limit: 5          # requests per second, every attempt and redirect hop included
+```
+
+`program scan` lowers the scan's rate to the program's limit. Modules that open their
+own connections (port and protocol scanners, the recursive crawler, nmap, gobuster,
+nikto, nuclei, ffuf) are skipped in a program scan, because the program's exclusions,
+redirect checks and rate limit live in the shared HTTP client and never see their
+traffic. No built-in profile includes them.
+
+### Import the scope instead of typing it
+
+```bash
+# HackerOne Hacker API (HACKERONE_API_USERNAME, HACKERONE_API_TOKEN)
+sentinel-program import-scope --id acme --handle acme
+
+# Intigriti Researcher API (INTIGRITI_API_TOKEN, a personal access token)
+sentinel-program import-scope --id acme --intigriti acme
+
+# Bugcrowd Hacker API (BUGCROWD_API_TOKEN, scope read:engagement_list); EU accounts add
+# --bugcrowd-region eu
+sentinel-program import-scope --id acme --bugcrowd acme-bb
+
+# A HackerOne scope CSV, or a text list for YesWeHack and others
+sentinel-program import-scope --id acme --platform yeswehack --file targets.txt --brief brief.txt
+```
+
+A text list holds one target per line, with `-` or `!` in front of an exclusion. `--brief`
+reads the program's rules text: a rate limit ("5 requests per second", "300 rpm") and
+required `X-` headers. An import applies only `User-Agent` and identification headers
+(`X-Bug-Bounty`, `X-HackerOne-*`, `X-Intigriti-*`, `X-Program-Id` and the like) on its own;
+any other header it finds is listed in the notes for you to add by hand, since a header
+such as `X-Real-IP` can change what a proxy trusts. A header whose value is a placeholder
+(`X-Bug-Bounty: <username>`) also goes into the notes for you to fill in.
+
+The Intigriti import follows the shapes of Intigriti's own scope importer. Only a known
+tier (`Tier 1` to `Tier 5`, `No Bounty`) is in scope; `Out Of Scope`, a missing tier or one
+SENTINEL does not know is imported as an exclusion and named in the notes. The program's
+required User-Agent and request header come from its testing requirements. Intigriti
+marks this API as beta, and it was tested against recorded response shapes, not a live
+token.
+
+The Bugcrowd import follows the Hacker API v1 OpenAPI spec Bugcrowd published on
+2026-12-03. Pass the engagement code, its name or its id. The token goes in as copied from
+the API credentials page (`Token <id>:<secret>`); US and EU tokens only work on their own
+platform. `website`, `api` and `ip_address` targets become scope, `out_of_scope` entries
+become exclusions, and the descriptions of targets and groups plus the brief feed the rate
+limit and header rules. VRT exclusions, safe harbor and an engagement that is not running
+go into the notes. While an engagement is paused Bugcrowd returns target names as
+`REDACTED`, and the import stops instead of saving a scope with its exclusions missing.
+Bugcrowd is rolling the API out to accounts gradually, and this import was tested against
+the spec's response shapes, not a live token.
+
+Every import refuses to save when an out-of-scope asset cannot be written as an
+exclusion, since dropping it would widen what a wildcard allows. Mobile apps, source code
+and other assets SENTINEL cannot test are listed in the notes. Read the file against the
+program page before scanning: the platform is the authority.
 
 ## 2. Check before you scan
 
@@ -64,7 +136,7 @@ sentinel-playbook run bounty_recon_to_report -u https://www.optus.com.au
 sentinel-program scan optus -p injection --out-file reports/optus.json
 ```
 
-`program scan` does three things a plain scan does not:
+`program scan` does four things a plain scan does not:
 
 1. refuses an out-of-scope target up front (exit 2),
 2. adds every in-scope domain as an allowed follow host,
@@ -118,11 +190,11 @@ maybe. That is deliberate: a blind finding without a callback is a guess.
 Every finding carries an `oracle` field saying how it was proven. The useful ones for a
 report:
 
-- `oob` — the target called us. Quote the source IP and timestamp.
-- `object_swap` (IDOR) — two ids render different, stable objects. Confirm ownership with a
+- `oob`: the target called us. Quote the source IP and timestamp.
+- `object_swap` (IDOR): two ids render different, stable objects. Confirm ownership with a
   second account before submitting.
-- `service_fingerprint` (takeover) — the third party served its unclaimed-name page.
-- `cache_survival` — a poisoned header survived a request that did not carry it.
-- `redirect_followed` (OAuth) — the authorisation server redirected to the attacker host.
-- `boolean_pair`, `time_delay`, `column_count` (injection) — include the pair/timing table
+- `service_fingerprint` (takeover): the third party served its unclaimed-name page.
+- `cache_survival`: a poisoned header survived a request that did not carry it.
+- `redirect_followed` (OAuth): the authorisation server redirected to the attacker host.
+- `boolean_pair`, `time_delay`, `column_count` (injection): include the pair/timing table
   from `evidence` in the report; triagers accept it faster than a screenshot.

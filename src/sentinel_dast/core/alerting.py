@@ -38,7 +38,7 @@ _PRIVESC_MARKERS = (
 @dataclass
 class Alert:
     severity: str
-    category: str  # "critical" | "privilege-escalation" | "cve"
+    category: str  # "critical" | "privilege-escalation" | "cve" | "regression"
     title: str
     target: str
     module: str = ""
