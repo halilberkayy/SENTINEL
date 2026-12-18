@@ -17,7 +17,7 @@ A scope-locked web security platform split into two tiers: **SENTINEL Core** for
 | Area | What you get |
 |---|---|
 | Scanner | 63 modules, six profiles (`bounty`, `bounty_full`, `recon`, `injection`, `api`, `config`), auto mode in the dashboard that chains follow-up modules from what discovery finds, crawling of same-host links and forms |
-| Proof | 206 payload vectors, 188 of them with an automatic oracle (reflection, boolean pair, time delay, column count, OOB, field echo); a detection benchmark lab in CI (12/12 found, 0/12 false positives) plus OWASP Juice Shop 7/7 and DVWA 6/6 documented weaknesses, see `docs/BENCHMARK.md` |
+| Proof | 206 payload vectors, 188 of them with an automatic oracle (reflection, boolean pair, time delay, column count, OOB, field echo); a detection benchmark lab in CI (12/12 found, 0/12 false positives); OWASP Juice Shop 7/7 and DVWA 6/6 documented weaknesses with each module pointed at the endpoint, 6/7 and 6/6 when the scan starts from the home page, see `docs/BENCHMARK.md` |
 | Scope | Target-host lock, `--scope` for extra domains, bug bounty program files with exclusions, redirect checks on every hop |
 | Playbooks | 9 multi-stage scenarios (4 Core, 5 Licensed) with false-positive review and an evidence record |
 | Blue Team | Hardening grader, Python AST taint SAST, IaC checks, access log analysis, CISA KEV matching, validated Sigma/ModSecurity/Nginx rules, Purple Team loop (`sentinel-purple`), SIEM export (Splunk HEC, Elasticsearch, JSONL for Wazuh), scheduled diff scans (`sentinel-monitor`), SQLite history with a hash-chained audit log, SHA-256 evidence vault, incident tracker |
@@ -80,8 +80,14 @@ sentinel -u https://app.example.com --profile injection --no-interactive \
   --bearer "$TOKEN" --cookie "session=abc" --header "X-Tenant: acme"
 ```
 
-Same-host links are followed by default so POST endpoints are reachable; `--no-crawl` maps
-only the given URL.
+Crawling is on by default; `--no-crawl` maps only the given URL. One site map is built per
+scan and shared by every module: up to 30 same-host pages with their query strings and
+forms, plus the API routes and parameterised links named in the site's own script bundles,
+which is where a single-page app keeps them. Links that would end the session or change
+data (logout, sign-out, delete) are not opened. The modules that test one URL at a time
+(CORS, error disclosure, open redirect, CSRF) also run on a few site-map URLs suited to
+each, and every such finding records its URL. A large site needs more time per module than
+the default 45 seconds: set `scanner.module_budget_seconds`.
 
 Sign in through the login form instead of copying cookies. Hidden inputs such as CSRF
 tokens are sent along, and `--login-check` names text that only a signed-in page shows, so
@@ -131,14 +137,15 @@ sentinel-program scan optus -p injection --out-file reports/optus.json
 ```
 
 Import the scope instead of typing it (HackerOne API with `HACKERONE_API_USERNAME` /
-`HACKERONE_API_TOKEN`, Intigriti Researcher API with `INTIGRITI_API_TOKEN`, a HackerOne
-scope CSV, or a text list for other platforms; `--brief` reads the rate limit and
-attribution headers from the program's rules), then
-turn a scan into report drafts. Drafts skip findings that are out of scope, tentative or
+`HACKERONE_API_TOKEN`, Intigriti Researcher API with `INTIGRITI_API_TOKEN`, Bugcrowd Hacker
+API with `BUGCROWD_API_TOKEN`, a HackerOne scope CSV, or a text list for YesWeHack and
+others; `--brief` reads the rate limit and attribution headers from the program's rules),
+then turn a scan into report drafts. Drafts skip findings that are out of scope, tentative or
 already in the program's ledger, which is how you avoid reporting your own duplicate:
 
 ```bash
-sentinel-program import-scope --id acme --handle acme
+sentinel-program import-scope --id acme --handle acme          # HackerOne
+sentinel-program import-scope --id acme --bugcrowd acme-bb     # Bugcrowd (--bugcrowd-region eu)
 sentinel-program report acme --scan reports/acme.json --min-severity medium
 sentinel-program mark acme <draft-id> --status submitted --link <report-url>
 sentinel-program ledger acme
@@ -274,8 +281,8 @@ Webshell deployment, data extraction, password cracking, persistence implants, C
 `pyproject.toml` and `poetry.lock` are the single authoritative dependency set for CI and Docker. `requirements.txt` is auto-generated from `poetry.lock` (`python3 scripts/sync_requirements.py`) and verified for drift in CI.
 
 ```bash
-poetry run ruff check src tests
-poetry run black --check src tests
+poetry run ruff check src tests scripts benchmarks
+poetry run black --check src tests scripts benchmarks
 python3 scripts/sync_requirements.py --check
 poetry run pytest tests/ -o addopts= -q
 ```

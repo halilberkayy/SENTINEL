@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (discovery round)
+
+- **Discovery measurement** (`scripts/realapp_check.py --discovery`): one crawl scan per
+  app from the home page. Juice Shop 6/7 and DVWA 6/6 at the default 45-second module
+  budget (7/7 and 6/6 at 180 seconds), up from 3/7 and 1/6. CI runs it at >= 75%.
+- **Shared site map** (`injection.crawl_site`): one crawl per scan for every module, up to
+  30 pages, query strings kept, logout and delete links skipped, API routes and
+  parameterised links read from same-origin script bundles.
+- **Page-level modules on crawled URLs**: with crawling on, CORS, error disclosure, open
+  redirect and CSRF also run on site-map URLs suited to each (one per endpoint and
+  parameter set). Their merged findings carry a `url`.
+- **Bugcrowd Hacker API import** (`import-scope --bugcrowd`, `--bugcrowd-region`), written
+  against the published v1 OpenAPI spec. A paused engagement (targets `REDACTED`) is
+  refused; VRT exclusions and safe harbor go into the program notes.
+
+### Fixed (discovery round)
+
+- GET form fields were sent as a request body, which `$_GET` never reads: payloads aimed at
+  any GET form were lost, in targeted scans as well as crawled ones. They now go in the
+  query string.
+- The crawler stopped at 8 pages, cut links at `?` and ran once per module.
+- `_JS_AXIOS_CALL_RE` was dead code ending in a stray `NEXT`; `discover_json_endpoints`
+  now uses it, and axios post/put/patch calls are tested.
+
 ### Security (benchmark and integrations round)
 
 - **Dashboard WebSocket took the token in the URL.** URLs end up in proxy and server logs.

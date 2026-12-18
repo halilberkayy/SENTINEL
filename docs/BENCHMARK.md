@@ -248,6 +248,7 @@ security level "low" with a session the script opens itself.
 | file inclusion | lfi_scanner | `/vulnerabilities/fi/?page=include.php` | module: File Inclusion | yes | lfi |
 | command injection | cmd_injection | `/vulnerabilities/exec/` | module: Command Injection (POST form) | yes | cmd_injection |
 | csrf | csrf_scanner | `/vulnerabilities/csrf/` | module: CSRF | yes | csrf |
+
 The first run scored 3/7 on Juice Shop and 4/6 on DVWA. What it exposed:
 
 - A payload was appended as a second copy of a parameter the URL already had
@@ -261,14 +262,64 @@ The first run scored 3/7 on Juice Shop and 4/6 on DVWA. What it exposed:
   carries, `directory_scanner` lost `/ftp` and `/metrics` among the 200 fallback pages
   of a single-page app, and `csrf_scanner` looked at POST forms only.
 
+### From the home page (`--discovery`)
+
+The table above aims each module at its endpoint. `--discovery` asks the harder question:
+one crawl scan per app that starts at the home page (`/` for Juice Shop, `/index.php` for
+DVWA with the session), runs the same modules with the default 45-second module budget,
+and counts a case only when a finding of the right type names the documented endpoint.
+Site-wide cases (headers, `/ftp`, `/metrics`) count on any matching finding, and the CORS
+case counts on any `/api/` route because Juice Shop sends `Access-Control-Allow-Origin: *`
+on the whole API. For DVWA the script keeps the crawl away from logout, setup, the
+security level and the password change.
+
+**juice-shop** (`bkimminich/juice-shop:v20.5.0`): 6/7 documented weaknesses found from the home page.
+
+| Case | Module | Endpoint | Documented as | Reported | Finding types |
+|---|---|---|---|---|---|
+| sqli | sqli_scanner | `/rest/products/search?q=apple` | challenge: Union SQL Injection | **no** | - |
+| error disclosure | exception_scanner | `/rest/products/search?q=apple` | challenge: Error Handling | yes | information_disclosure |
+| open redirect | open_redirect | `/redirect?to=https://github.com/juice-shop/juice-shop` | challenge: Allowlist Bypass | yes | open_redirect |
+| cors | cors_scanner | `/api/Products` | Access-Control-Allow-Origin: * on the API | yes | cors_dangerous_methods |
+| headers | headers_scanner | `/` | no Content-Security-Policy | yes | missing_header |
+| directory listing | directory_scanner | `/` | challenge: Confidential Document (/ftp) | yes | directory_listing |
+| exposed metrics | directory_scanner | `/` | challenge: Exposed Metrics (/metrics) | yes | exposed_metrics |
+
+**dvwa** (`vulnerables/web-dvwa:latest`): 6/6 documented weaknesses found from the home page.
+
+| Case | Module | Endpoint | Documented as | Reported | Finding types |
+|---|---|---|---|---|---|
+| sqli | sqli_scanner | `/vulnerabilities/sqli/?id=1&Submit=Submit` | module: SQL Injection | yes | sql_injection |
+| blind sqli | sqli_scanner | `/vulnerabilities/sqli_blind/?id=1&Submit=Submit` | module: SQL Injection (Blind) | yes | sqli_blind |
+| reflected xss | xss_scanner | `/vulnerabilities/xss_r/?name=guest` | module: XSS (Reflected) | yes | xss_reflected |
+| file inclusion | lfi_scanner | `/vulnerabilities/fi/?page=include.php` | module: File Inclusion | yes | lfi |
+| command injection | cmd_injection | `/vulnerabilities/exec/` | module: Command Injection (POST form) | yes | cmd_injection |
+| csrf | csrf_scanner | `/vulnerabilities/csrf/` | module: CSRF | yes | csrf |
+
+With `--module-budget 180` the Juice Shop SQL injection is found as well: 7/7 and 6/6,
+in 131 and 93 seconds. At 45 seconds the scanner runs out of time on Juice Shop's twelve
+SQL-shaped inputs before it reaches `q`. CI runs this step at the default budget and fails
+below 75%.
+
+The first discovery run scored 3/7 and 1/6. What it exposed:
+
+- A GET form's fields were sent as a request body. PHP's `$_GET` never sees a body on a
+  GET, so every payload aimed at a GET form (DVWA's SQL injection and XSS modules, and any
+  search box) was lost. This hit targeted scans of pages with GET forms too.
+- The crawler stopped at 8 pages, cut each link at `?` (so `fi/?page=include.php` lost
+  its only input) and started again in every module.
+- A single-page app has no links in its HTML; its API routes sit in the script bundles.
+- CORS, error disclosure, open redirect and CSRF tested only the URL they were given, and
+  their findings did not record a URL, so a finding on a crawled page could not be placed.
+
 ## What this does not measure
 
 - Twelve classes in the lab and thirteen documented weaknesses across two third-party
   apps. Deserialization, request smuggling and business-logic flaws are not scored.
-- The Juice Shop and DVWA cases point each module at the right endpoint. They measure
-  whether a module finds a weakness it is aimed at, not whether a crawl would find the
-  endpoint in the first place; Juice Shop's client-side (DOM) XSS is out of reach for a
-  server-side scanner.
+- The discovery run starts from the home page of two small apps with a known menu. A
+  large site, routes built at runtime and pages behind multi-step flows are not measured,
+  and the cases are the ones the targeted table already holds. Juice Shop's client-side
+  (DOM) XSS is out of reach for a server-side scanner.
 - No false-positive figure on the third-party apps: they have no safe twins.
 - Splunk is not checked live (its container needs a licence acceptance).
 

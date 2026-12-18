@@ -30,8 +30,8 @@ make security    # bandit + safety
 Or individually:
 
 ```bash
-poetry run ruff check src tests      # enforced in CI
-poetry run black --check src tests   # enforced in CI
+poetry run ruff check src tests scripts benchmarks      # enforced in CI
+poetry run black --check src tests scripts benchmarks   # enforced in CI
 poetry run mypy src                  # advisory (gradual typing)
 poetry run pytest tests/unit/        # enforced in CI
 ```
@@ -54,7 +54,9 @@ advisory today; new code should still aim to type-check cleanly.
 5. Send every request through `self.http_client`. That client carries the scope lock, the
    program filter and the redirect checks; a module that opens its own `aiohttp` session
    bypasses all three.
-6. Add a unit test under `tests/unit/`.
+6. Add a unit test under `tests/unit/`. If the module detects a class the lab lacks, add a
+   vulnerable endpoint and a safe twin to `benchmarks/lab_app.py` and a case to
+   `scripts/benchmark.py`; CI fails below 85% recall or on any safe-twin finding.
 7. Return findings through `_create_vulnerability`. Set `severity` yourself.
    The CVSS table fills a score. It does not override that severity.
    Put the URL, status, and the header or path you actually observed in `evidence`.

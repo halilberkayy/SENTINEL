@@ -13,7 +13,7 @@ Kapsamı kilitli bir web güvenlik platformu. İki katmanı var: pasif denetim v
 | Alan | İçerik |
 |---|---|
 | Tarayıcı | 63 modül, altı profil (`bounty`, `bounty_full`, `recon`, `injection`, `api`, `config`), keşif sonuçlarından takip modüllerini zincirleyen dashboard otomatik modu, aynı hosttaki link ve formların taranması |
-| Kanıt | 206 payload vektörü, 188'i otomatik doğrulamalı (yansıma, boolean çifti, zaman gecikmesi, kolon sayısı, OOB, alan yankısı); CI'da çalışan bir tespit benchmark lab'ı (12/12 bulundu, 0/12 yanlış pozitif); OWASP Juice Shop'ta 7/7 ve DVWA'da 6/6 belgelenmiş zafiyet, bkz. `docs/BENCHMARK.md` |
+| Kanıt | 206 payload vektörü, 188'i otomatik doğrulamalı (yansıma, boolean çifti, zaman gecikmesi, kolon sayısı, OOB, alan yankısı); CI'da çalışan bir tespit benchmark lab'ı (12/12 bulundu, 0/12 yanlış pozitif); OWASP Juice Shop'ta 7/7 ve DVWA'da 6/6 belgelenmiş zafiyet (modül doğrudan uç noktaya yöneltildiğinde), tarama ana sayfadan başladığında 6/7 ve 6/6, bkz. `docs/BENCHMARK.md` |
 | Kapsam | Hedef host kilidi, ek alan adları için `--scope`, hariç tutmalı bug bounty program dosyaları, her yönlendirme adımında kapsam kontrolü |
 | Playbook | 9 aşamalı senaryo (4 Core, 5 Licensed), yanlış pozitif elemesi ve kanıt kaydıyla |
 | Blue Team | Hardening puanlayıcı, Python AST taint SAST, IaC denetimi, erişim logu analizi, CISA KEV eşleştirme, doğrulanmış Sigma/ModSecurity/Nginx kuralları, Purple Team döngüsü (`sentinel-purple`), SIEM'e gönderim (Splunk HEC, Elasticsearch, Wazuh için JSONL), zamanlanmış fark taraması (`sentinel-monitor`), hash zincirli denetim kaydıyla SQLite geçmişi, SHA-256 kanıt kasası, olay takibi |
@@ -79,6 +79,16 @@ sentinel -u https://app.example.com/account -m bola_scanner --no-interactive \
   --alt-login-field email=bob@example.com --alt-login-field password=env:BOB_PASSWORD
 ```
 
+Link taraması varsayılan olarak açıktır; `--no-crawl` yalnızca verilen URL'ye bakar. Her
+tarama için tek bir site haritası çıkarılır ve bütün modüller onu paylaşır: sorgu dizeleri
+ve formlarıyla birlikte en fazla 30 aynı-host sayfası, ayrıca sitenin kendi JS paketlerinde
+geçen API yolları ve parametreli linkler. Tek sayfalık uygulamalar bu yolları HTML'de değil
+o paketlerde tutar. Oturumu kapatan ya da veri değiştiren linkler (logout, sign-out,
+delete) açılmaz. Tek URL'ye bakan modüller (CORS, hata ifşası, open redirect, CSRF) site
+haritasından kendilerine uygun birkaç URL'de de çalışır ve bu bulgular URL'lerini kaydeder.
+Büyük bir sitede modül başına varsayılan 45 saniye yetmez; `scanner.module_budget_seconds`
+ile artırılır.
+
 `--import` yüzeyi bir OpenAPI/Swagger dosyasından, HAR kaydından ya da Burp XML dışa
 aktarımından besler; böylece hiçbir sayfanın link vermediği API uçları da test edilir.
 `--proxy` her isteği Burp Suite, Caido ya da ZAP üzerinden geçirir (proxy TLS'i yeniden
@@ -102,13 +112,15 @@ sentinel-program scan optus -p injection --out-file reports/optus.json
 
 Kapsam elle yazılmak yerine içe aktarılabilir (HackerOne API için
 `HACKERONE_API_USERNAME` / `HACKERONE_API_TOKEN`, `INTIGRITI_API_TOKEN` ile Intigriti
-Researcher API, HackerOne kapsam CSV'si ya da diğer platformlar için düz metin listesi;
+Researcher API, `BUGCROWD_API_TOKEN` ile Bugcrowd Hacker API, HackerOne kapsam CSV'si ya da
+YesWeHack ve diğerleri için düz metin listesi;
 `--brief` programın kurallarından hız sınırını ve tanıtım başlıklarını okur). Sonra tarama rapor taslaklarına çevrilir. Kapsam
 dışı, kesin olmayan (`tentative`) ya da programın defterinde zaten bulunan bulgular için
 taslak yazılmaz; kendi raporunun tekrarını göndermenin önüne böyle geçilir:
 
 ```bash
-sentinel-program import-scope --id acme --handle acme
+sentinel-program import-scope --id acme --handle acme          # HackerOne
+sentinel-program import-scope --id acme --bugcrowd acme-bb     # Bugcrowd (--bugcrowd-region eu)
 sentinel-program report acme --scan reports/acme.json --min-severity medium
 sentinel-program mark acme <draft-id> --status submitted --link <report-url>
 sentinel-program ledger acme
@@ -216,8 +228,8 @@ Webshell yükleme, veri sızdırma, parola kırma, kalıcılık, C2 ve trafik gi
 ## Doğrulama
 
 ```bash
-poetry run ruff check src tests
-poetry run black --check src tests
+poetry run ruff check src tests scripts benchmarks
+poetry run black --check src tests scripts benchmarks
 python3 scripts/sync_requirements.py --check
 poetry run pytest tests/ -o addopts= -q
 ```

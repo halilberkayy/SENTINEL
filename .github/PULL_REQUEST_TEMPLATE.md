@@ -16,8 +16,8 @@
 
 <!-- How did you test this? Paste relevant command output. -->
 
-- [ ] `ruff check src tests` passes
-- [ ] `black --check src tests` passes
+- [ ] `ruff check src tests scripts benchmarks` passes
+- [ ] `black --check src tests scripts benchmarks` passes
 - [ ] `pytest tests/unit/` passes
 - [ ] New code has tests (if applicable)
 - [ ] `README.md` module list updated (if a module was added/removed)

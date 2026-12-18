@@ -77,8 +77,12 @@ sentinel-program import-scope --id acme --handle acme
 # Intigriti Researcher API (INTIGRITI_API_TOKEN, a personal access token)
 sentinel-program import-scope --id acme --intigriti acme
 
-# A HackerOne scope CSV, or a text list for Bugcrowd and YesWeHack
-sentinel-program import-scope --id acme --platform bugcrowd --file targets.txt --brief brief.txt
+# Bugcrowd Hacker API (BUGCROWD_API_TOKEN, scope read:engagement_list); EU accounts add
+# --bugcrowd-region eu
+sentinel-program import-scope --id acme --bugcrowd acme-bb
+
+# A HackerOne scope CSV, or a text list for YesWeHack and others
+sentinel-program import-scope --id acme --platform yeswehack --file targets.txt --brief brief.txt
 ```
 
 A text list holds one target per line, with `-` or `!` in front of an exclusion. `--brief`
@@ -95,6 +99,17 @@ SENTINEL does not know is imported as an exclusion and named in the notes. The p
 required User-Agent and request header come from its testing requirements. Intigriti
 marks this API as beta, and it was tested against recorded response shapes, not a live
 token.
+
+The Bugcrowd import follows the Hacker API v1 OpenAPI spec Bugcrowd published on
+2026-12-03. Pass the engagement code, its name or its id. The token goes in as copied from
+the API credentials page (`Token <id>:<secret>`); US and EU tokens only work on their own
+platform. `website`, `api` and `ip_address` targets become scope, `out_of_scope` entries
+become exclusions, and the descriptions of targets and groups plus the brief feed the rate
+limit and header rules. VRT exclusions, safe harbor and an engagement that is not running
+go into the notes. While an engagement is paused Bugcrowd returns target names as
+`REDACTED`, and the import stops instead of saving a scope with its exclusions missing.
+Bugcrowd is rolling the API out to accounts gradually, and this import was tested against
+the spec's response shapes, not a live token.
 
 Every import refuses to save when an out-of-scope asset cannot be written as an
 exclusion, since dropping it would widen what a wildcard allows. Mobile apps, source code
@@ -175,11 +190,11 @@ maybe. That is deliberate: a blind finding without a callback is a guess.
 Every finding carries an `oracle` field saying how it was proven. The useful ones for a
 report:
 
-- `oob` — the target called us. Quote the source IP and timestamp.
-- `object_swap` (IDOR) — two ids render different, stable objects. Confirm ownership with a
+- `oob`: the target called us. Quote the source IP and timestamp.
+- `object_swap` (IDOR): two ids render different, stable objects. Confirm ownership with a
   second account before submitting.
-- `service_fingerprint` (takeover) — the third party served its unclaimed-name page.
-- `cache_survival` — a poisoned header survived a request that did not carry it.
-- `redirect_followed` (OAuth) — the authorisation server redirected to the attacker host.
-- `boolean_pair`, `time_delay`, `column_count` (injection) — include the pair/timing table
+- `service_fingerprint` (takeover): the third party served its unclaimed-name page.
+- `cache_survival`: a poisoned header survived a request that did not carry it.
+- `redirect_followed` (OAuth): the authorisation server redirected to the attacker host.
+- `boolean_pair`, `time_delay`, `column_count` (injection): include the pair/timing table
   from `evidence` in the report; triagers accept it faster than a screenshot.
