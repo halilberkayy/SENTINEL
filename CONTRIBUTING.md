@@ -69,6 +69,11 @@ advisory today; new code should still aim to type-check cleanly.
 - Describe what changed, why, and how you verified it.
 - Never commit secrets, `.env` files, or scan results against real targets.
 
+## License of contributions
+
+SENTINEL is licensed under the [Apache License 2.0](LICENSE). Under its section 5, anything
+you submit for inclusion is licensed under the same terms unless you say otherwise in the PR.
+
 ## Responsible disclosure
 
 Found a vulnerability in SENTINEL itself? Do not open a public issue.

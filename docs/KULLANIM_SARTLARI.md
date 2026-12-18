@@ -1,8 +1,9 @@
 # SENTINEL Kullanım Şartları
 
-SENTINEL'i kurduğunda ya da çalıştırdığında aşağıdakileri kabul etmiş olursun. Bu metin
-[LICENSE](../LICENSE) dosyasındaki kullanıcı yükümlülüklerini sade bir dille özetler ve
-projenin beklediği çalışma kurallarını ekler. İkisi arasında fark çıkarsa LICENSE geçerlidir.
+Bu metin, SENTINEL'i çalıştıran herkesten projenin beklediği çalışma kurallarıdır. Kodu
+kullanma, değiştirme ve paylaşma hakkı [LICENSE](../LICENSE) dosyasındaki Apache License
+2.0'dan gelir; bu kurallar o haklardan hiçbirini geri almaz. Yetki alma yükümlülüğü ise
+yasadan gelir ve iki metin ne derse desin geçerlidir.
 
 [English](../TERMS_OF_USE.md)
 
@@ -31,12 +32,15 @@ Programın yayımladığı politika yetkinin kendisidir, sınır da odur:
   `sentinel-program scan` için `config/scanner_config.json` içindeki `rate_limit`) ve profili buna
   göre seç; program dosyasında olmayan bir kuralı SENTINEL okuyamaz.
 
-## 3. Lisanslı katman
+## 3. Aktif katman
 
 - Aktif test modülleri ve üçüncü parti araç sarmalayıcıları yalnızca sana ya da kurumuna
-  verilmiş geçerli bir Ed25519 lisansıyla çalışır.
-- Lisans anahtarını paylaşma, satma, alt lisanslama.
-- Lisans kontrolünü ya da kapsam kilidini atlatma, yamalama, kapatma.
+  verilmiş geçerli bir Ed25519 lisans anahtarıyla çalışır. Anahtar bir yetki kaydıdır: aktif
+  testi kimin, kısıtlıysa hangi alan adlarında çalıştırabileceğini gösterir.
+- Sana verilen anahtarı paylaşma; başkasına gerekiyorsa vereninden kendi anahtarını istesin.
+- Apache-2.0 kodu değiştirmene izin verir, lisans kontrolü ve kapsam kilidi de buna dahil.
+  Bunlar olmadan derlenen bir sürüm onların sağladığı korumayı kaybeder; 1. bölümdeki
+  yükümlülükler yine sende kalır.
 - İptal edilen ya da süresi dolan lisans bir sonraki kontrolde çalışmaz; ondan önce kullanmayı bırak.
 
 ## 4. SENTINEL ne için değil
@@ -63,10 +67,10 @@ tanımadan yayımlama; angajman şartları başka bir şey söylemiyorsa.
 
 ## 7. Garanti yok
 
-SENTINEL "olduğu gibi" sunulur, hiçbir garanti verilmez. Yetkiyi almak, doğrulamak ve
-çalıştırdığın her taramanın sonuçları yalnızca senin sorumluluğundadır (LICENSE §4). Bir bulgu
-incelenecek bir kanıttır, kesin hüküm değildir; temiz bir rapor da sistemin güvenli olduğunu
-kanıtlamaz.
+SENTINEL "olduğu gibi" sunulur, hiçbir garanti verilmez (Apache License 2.0, 7. ve 8.
+bölümler). Yetkiyi almak, doğrulamak ve çalıştırdığın her taramanın sonuçları yalnızca senin
+sorumluluğundadır. Bir bulgu incelenecek bir kanıttır, kesin hüküm değildir; temiz bir rapor
+da sistemin güvenli olduğunu kanıtlamaz.
 
 ## 8. Değişiklikler
 

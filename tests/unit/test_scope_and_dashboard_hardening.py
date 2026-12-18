@@ -325,7 +325,7 @@ def test_ffuf_wordlist_is_confined_to_wordlist_folders() -> None:
     assert resolve_tool_wordlist("wordlists/../pyproject.toml") is None
 
 
-# ── Enterprise API answers auth failures with 401 ───────────────────
+# ── REST API answers auth failures with 401 ─────────────────────────
 
 
 def test_api_missing_or_bad_token_is_401_not_500() -> None:

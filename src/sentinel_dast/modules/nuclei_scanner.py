@@ -1,7 +1,7 @@
 """
 Nuclei Integration Module — Active template-based vulnerability scanning via ProjectDiscovery Nuclei.
 
-Licensed offensive module: executes real Nuclei templates against authorized targets
+Active-tier module: executes real Nuclei templates against authorized targets
 and parses structured JSONL findings (CVE, CWE, CVSS, matched URL, remediation).
 """
 

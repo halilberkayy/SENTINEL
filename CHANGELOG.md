@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (license)
+
+- SENTINEL is now licensed under the Apache License 2.0 (`LICENSE`, `NOTICE`), replacing the
+  dual-tier source-available license. Package metadata, the Docker image label and module
+  headers say `Apache-2.0`. The Ed25519 check on active modules stays as an authorization
+  control; the terms of use no longer forbid changing it.
+- Wording that read like a paid edition is gone: the active tier is called "Active" instead
+  of "Licensed" in the docs, dashboard and CLI; "free", "PRO", "vetted" and
+  "Enterprise API" are replaced (the API is the REST API). Command names, API paths, the
+  token format and the `enterprise` tier value are unchanged.
+- `make help` and `make version` showed 5.0.0; `make version` now reads the version from
+  `pyproject.toml`.
+
 ### Added (discovery round)
 
 - **Discovery measurement** (`scripts/realapp_check.py --discovery`): one crawl scan per

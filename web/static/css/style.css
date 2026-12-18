@@ -881,7 +881,7 @@ input, textarea { caret-color: var(--accent); }
     .status-dot { animation: none; }
 }
 
-/* ── Enterprise Topbar, Sub-tabs, KPI Strip, Filter Bar, Command Palette & Diff ── */
+/* ── Topbar, Sub-tabs, KPI Strip, Filter Bar, Command Palette & Diff ── */
 .topbar {
     height: var(--topbar-h);
     background: var(--bg-0);

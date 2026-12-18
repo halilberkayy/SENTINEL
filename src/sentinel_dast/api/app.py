@@ -1,5 +1,5 @@
 """
-Enterprise FastAPI application with full feature set.
+SENTINEL REST API (FastAPI, JWT-authenticated).
 """
 
 from collections.abc import AsyncGenerator
@@ -30,7 +30,7 @@ logger = structlog.get_logger()
 async def lifespan(app: FastAPI) -> AsyncGenerator:
     """Application lifespan management."""
     # Startup
-    logger.info("Starting Enterprise Scanner API...")
+    logger.info("Starting SENTINEL REST API...")
 
     # Initialize secrets
     secrets = get_secrets_manager()
@@ -54,7 +54,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator:
     yield
 
     # Shutdown
-    logger.info("Shutting down Enterprise Scanner API...")
+    logger.info("Shutting down SENTINEL REST API...")
     db_manager = get_db_manager()
     await db_manager.close()
 

@@ -3,7 +3,7 @@ SENTINEL — Red Team Platform
 Professional security scanning and red team operations for authorized testing.
 
 Developed by: Halil Berkay Şahin
-License: SENTINEL Dual-Tier (source-available Core, licensed active tier). See LICENSE.
+License: Apache-2.0. See LICENSE.
 """
 
 import datetime as _datetime

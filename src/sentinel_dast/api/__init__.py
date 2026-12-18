@@ -1,5 +1,5 @@
 """
-Enterprise Scanner API Module
+SENTINEL REST API module
 FastAPI-based REST API for the vulnerability scanner.
 """
 

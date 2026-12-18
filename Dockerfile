@@ -14,7 +14,7 @@ LABEL org.opencontainers.image.title="SENTINEL" \
       org.opencontainers.image.version="${SENTINEL_VERSION}" \
       org.opencontainers.image.vendor="SENTINEL Security" \
       org.opencontainers.image.source="https://github.com/halilberkayy/SENTINEL" \
-      org.opencontainers.image.licenses="LicenseRef-SENTINEL-Dual-Tier-Proprietary"
+      org.opencontainers.image.licenses="Apache-2.0"
 
 # =============================================================================
 # Stage 1: Builder - install dependencies

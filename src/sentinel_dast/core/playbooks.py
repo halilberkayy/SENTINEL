@@ -3,8 +3,8 @@ Autonomous Corporate Security Assessment Playbook Engine.
 
 Defines structured, multi-stage sequential assessment scenarios ("Playbooks")
 for real-world corporate security operations:
-  - 4 Defensive / Posture Playbooks (free, no license required)
-  - 4 Authorized Full Pentest Playbooks (Ed25519 offensive license enforced)
+  - 4 Defensive / Posture Playbooks (no license required)
+  - 5 Authorized Pentest Playbooks (Ed25519 operator license enforced)
 
 Each playbook executes its stages strictly in order, enforces scope-locking and
 Ed25519 licensing upfront, runs automated post-scan Blue Team enrichment
@@ -257,12 +257,12 @@ CORPORATE_PLAYBOOKS: dict[str, AssessmentPlaybook] = {
             ),
         ),
     ),
-    # ── LICENSED AUTHORIZED PENTEST PLAYBOOKS (PRO) ──────────────────
+    # ── ACTIVE-TIER PENTEST PLAYBOOKS (operator license required) ─────
     "corporate_web_pentest": AssessmentPlaybook(
         id="corporate_web_pentest",
         name="Corporate Web Application Full Pentest",
         scenario="Authorized OWASP Top 10 Assessment",
-        audience="Licensed Penetration Testers",
+        audience="Authorized Penetration Testers",
         description=(
             "End-to-end authorized web application assessment: recon, authentication & access control, "
             "active posture probes, full injection verification (SQLi, XSS, SSRF, LFI, SSTI, XXE), "
@@ -306,7 +306,7 @@ CORPORATE_PLAYBOOKS: dict[str, AssessmentPlaybook] = {
         id="api_microservices_pentest",
         name="Enterprise API & Microservices Pentest",
         scenario="Authorized REST / GraphQL / gRPC / WS Pentest",
-        audience="Licensed Penetration Testers",
+        audience="Authorized Penetration Testers",
         description=(
             "Deep authorized API assessment covering REST, GraphQL, gRPC, WebSockets, mobile APIs, "
             "rate limiting, race conditions, broken object access control, and server-side injection."
@@ -347,7 +347,7 @@ CORPORATE_PLAYBOOKS: dict[str, AssessmentPlaybook] = {
         id="infra_network_edge_pentest",
         name="Server, Edge & 3rd-Party Toolchain Pentest",
         scenario="Authorized Infrastructure & Edge Assessment",
-        audience="Licensed Red Team / Infra Auditors",
+        audience="Authorized Red Team / Infra Auditors",
         description=(
             "Sequential infrastructure and edge assessment chaining port/protocol discovery with installed "
             "3rd-party industry tools (Nmap, Nuclei, FFuf, Nikto) plus CISA KEV 2026 advisory correlation."
@@ -445,7 +445,7 @@ CORPORATE_PLAYBOOKS: dict[str, AssessmentPlaybook] = {
         id="fintech_ecommerce_pentest",
         name="FinTech & E-Commerce Critical Assessment",
         scenario="High-Assurance Auth, Race & Payment Security",
-        audience="Licensed Senior Pentesters",
+        audience="Authorized Senior Pentesters",
         description=(
             "High-assurance assessment for payment, banking, and e-commerce portals: session/cookie hardening, "
             "credential policy, TOCTOU race conditions, access control, injection, and deserialization."

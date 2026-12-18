@@ -238,7 +238,7 @@
                     <input type="text" id="module-search" class="filter-search" placeholder="Filter modules by name or id...">
                     <button class="pill-btn active" data-tier-filter="all" type="button">All</button>
                     <button class="pill-btn" data-tier-filter="defensive" type="button">Core</button>
-                    <button class="pill-btn" data-tier-filter="offensive" type="button">Licensed</button>
+                    <button class="pill-btn" data-tier-filter="offensive" type="button">Active</button>
                 </div>
                 <div id="modules-grid" class="modules-grid">
                     <div class="loading-placeholder"><span>Loading modules...</span></div>
@@ -368,9 +368,9 @@
                     <input type="url" id="playbook-target-url" placeholder="https://target.company.com" autocomplete="off" spellcheck="false">
                 </div>
                 <div class="row-inline">
-                    <button class="pill-btn active" data-pb-filter="all" type="button">All (8)</button>
+                    <button class="pill-btn active" data-pb-filter="all" type="button">All</button>
                     <button class="pill-btn" data-pb-filter="defensive" type="button">Core</button>
-                    <button class="pill-btn" data-pb-filter="offensive" type="button">Licensed</button>
+                    <button class="pill-btn" data-pb-filter="offensive" type="button">Active</button>
                 </div>
             </div>
 
@@ -889,11 +889,11 @@
                 </div>
                 <div class="card" style="grid-column: 1/-1">
                     <div class="card-header">
-                        <h2>Offensive License (Ed25519 Authority)</h2>
+                        <h2>Operator License (Ed25519)</h2>
                         <span id="license-status-badge" class="status-pill">Checking...</span>
                     </div>
                     <div class="card-body">
-                        <div id="license-details" class="muted-desc">Defensive &amp; Blue Team modules are free. Active offensive assessment modules require a signed Ed25519 license.</div>
+                        <div id="license-details" class="muted-desc">Defensive &amp; Blue Team modules need no license. Active testing modules run only with a signed Ed25519 operator license.</div>
                         <div class="field">
                             <label class="field-label">License Token (SENTINEL-LIC-V1...)</label>
                             <textarea id="license-token-input" class="input mono-input" style="height:68px" placeholder="Paste SENTINEL-LIC-V1.<payload>.<signature> token..."></textarea>
