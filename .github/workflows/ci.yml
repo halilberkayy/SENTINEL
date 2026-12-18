@@ -131,9 +131,10 @@ jobs:
   realapp:
     name: Recall on Juice Shop and DVWA
     # Third-party vulnerable apps, run on 127.0.0.1 inside the runner. Below 80%
-    # fails: blind (time-based) cases can flake on a slow runner.
+    # fails: blind (time-based) cases can flake on a slow runner. The discovery
+    # step starts from each home page with crawling and the default module budget.
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v7
@@ -144,9 +145,15 @@ jobs:
         run: pip install -r requirements.txt
       - name: Scan the documented weaknesses
         run: python scripts/realapp_check.py --json realapp.json --markdown realapp.md --min-recall 0.8
-      - name: Publish the table
+      - name: Find them from the home page (crawl)
+        run: >-
+          python scripts/realapp_check.py --discovery --json discovery.json --markdown discovery.md
+          --min-recall 0.75
+      - name: Publish the tables
         if: always()
-        run: test -f realapp.md && cat realapp.md >> "$GITHUB_STEP_SUMMARY" || true
+        run: |
+          test -f realapp.md && cat realapp.md >> "$GITHUB_STEP_SUMMARY" || true
+          test -f discovery.md && { echo "### From the home page"; cat discovery.md; } >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -154,6 +161,8 @@ jobs:
           path: |
             realapp.json
             realapp.md
+            discovery.json
+            discovery.md
 
   security:
     name: Security scan (advisory)

@@ -3,12 +3,19 @@
 
     python scripts/realapp_check.py --markdown realapp.md
     python scripts/realapp_check.py --app juice-shop
+    python scripts/realapp_check.py --discovery --markdown discovery.md
 
 The lab twins in scripts/benchmark.py are small and written for SENTINEL; these
 apps are not. Each runs in Docker on 127.0.0.1 only, and each case points one
 module at an endpoint whose weakness the app documents (Juice Shop challenge,
 DVWA module at security level "low"). A case counts when the module reports a
 non-info finding of the expected type.
+
+--discovery measures something else: one crawl scan per app that starts from
+the home page only, with the same modules, and counts a case when a finding of
+the expected type names the documented endpoint (site-wide cases such as
+headers or /ftp count on any matching finding). That is the share of these
+weaknesses a scan finds without being pointed at them.
 
 DVWA needs a session: the script creates the database, logs in with the
 image's default lab credentials, sets the level to low and hands the session
@@ -54,6 +61,9 @@ class Case:
     path: str
     finding: str  # regex over the finding type
     reference: str  # where the app documents the weakness
+    # --discovery: regex a finding must contain to count; default the endpoint path.
+    # Wider only where the app documents the weakness as API-wide.
+    where: str = ""
 
 
 JUICE_CASES = [
@@ -72,7 +82,14 @@ JUICE_CASES = [
         r"redirect",
         "challenge: Allowlist Bypass",
     ),
-    Case("cors", "cors_scanner", "/api/Products", r"cors", "Access-Control-Allow-Origin: * on the API"),
+    Case(
+        "cors",
+        "cors_scanner",
+        "/api/Products",
+        r"cors",
+        "Access-Control-Allow-Origin: * on the API",
+        where=r"/api/[A-Z]",
+    ),
     Case("headers", "headers_scanner", "/", r"header|csp", "no Content-Security-Policy"),
     Case(
         "directory listing",
@@ -246,32 +263,96 @@ async def run_case(app: str, base: str, case: Case, licenses: Any, headers: dict
     )
 
 
-async def run(apps: list[str]) -> list[Outcome]:
+# Pages a crawl must not open in DVWA: they end the session, reset the
+# database, change the security level or the admin password.
+_DVWA_UNSAFE = re.compile(r"logout|setup\.php|security\.php|password_new|/csrf/\?", re.I)
+
+
+def _matches(vuln: dict[str, Any], pattern: re.Pattern[str]) -> str:
+    vtype = str(vuln.get("type") or vuln.get("title") or "")
+    if pattern.search(vtype) and str(vuln.get("severity") or "").lower() != "info":
+        return vtype
+    return ""
+
+
+async def run_discovery(
+    app: str,
+    base: str,
+    start: str,
+    cases: list[Case],
+    licenses: Any,
+    headers: dict[str, str] | None,
+    budget: float = 0.0,
+) -> list[Outcome]:
+    config = Config()
+    if budget:
+        config.scanner.module_budget_seconds = budget
+    engine = ScannerEngine(config, license_manager=licenses, auth_headers=headers)
+    engine.config.validate_target = lambda target: target.startswith(base)  # type: ignore[method-assign]
+    if app == "dvwa":
+        allowed = engine.http_client.is_in_scope
+        engine.http_client.is_in_scope = lambda url: allowed(url) and not _DVWA_UNSAFE.search(url)  # type: ignore[method-assign]
+    modules = list(dict.fromkeys(case.module for case in cases))
+    started = time.monotonic()
+    results = await engine.scan_target(base + start, module_names=modules, crawl=True)
+    seconds = round(time.monotonic() - started, 1)
+    outcomes = []
+    for case in cases:
+        pattern = re.compile(case.finding, re.I)
+        endpoint = case.path.split("?", 1)[0]
+        site_wide = endpoint == "/"
+        location = re.compile(case.where or re.escape(endpoint))
+        types: set[str] = set()
+        status = ""
+        for result in results:
+            if result.module_name != case.module:
+                continue
+            status = result.status
+            for vuln in result.vulnerabilities:
+                vtype = _matches(vuln, pattern)
+                if vtype and (site_wide or location.search(json.dumps(vuln, default=str))):
+                    types.add(vtype)
+        outcomes.append(
+            Outcome(app, case.name, case.module, case.path, case.reference, bool(types), sorted(types), status, seconds)
+        )
+    return outcomes
+
+
+async def run(apps: list[str], discovery: bool = False, budget: float = 0.0) -> list[Outcome]:
     outcomes: list[Outcome] = []
     with tempfile.TemporaryDirectory() as tmp:
         licenses = _lab_license(Path(tmp))
         if "juice-shop" in apps:
             with App(JUICE_SHOP, 3000, "/rest/admin/application-version") as juice:
                 await juice.wait()
-                for case in JUICE_CASES:
-                    outcomes.append(await run_case("juice-shop", juice.base, case, licenses, None))
+                if discovery:
+                    outcomes += await run_discovery("juice-shop", juice.base, "/", JUICE_CASES, licenses, None, budget)
+                else:
+                    for case in JUICE_CASES:
+                        outcomes.append(await run_case("juice-shop", juice.base, case, licenses, None))
         if "dvwa" in apps:
             with App(DVWA, 80, "/login.php") as dvwa:
                 await dvwa.wait()
                 await asyncio.sleep(5)  # MySQL inside the image starts after Apache
                 cookie = await dvwa_session(dvwa.base)
-                for case in DVWA_CASES:
-                    outcomes.append(await run_case("dvwa", dvwa.base, case, licenses, {"Cookie": cookie}))
+                if discovery:
+                    outcomes += await run_discovery(
+                        "dvwa", dvwa.base, "/index.php", DVWA_CASES, licenses, {"Cookie": cookie}, budget
+                    )
+                else:
+                    for case in DVWA_CASES:
+                        outcomes.append(await run_case("dvwa", dvwa.base, case, licenses, {"Cookie": cookie}))
     return outcomes
 
 
-def markdown(outcomes: list[Outcome]) -> str:
+def markdown(outcomes: list[Outcome], discovery: bool = False) -> str:
     lines = []
+    found = "found from the home page" if discovery else "reported"
     for app in dict.fromkeys(o.app for o in outcomes):
         mine = [o for o in outcomes if o.app == app]
         image = JUICE_SHOP if app == "juice-shop" else DVWA
         lines += [
-            f"**{app}** (`{image}`): {sum(o.detected for o in mine)}/{len(mine)} documented weaknesses reported.",
+            f"**{app}** (`{image}`): {sum(o.detected for o in mine)}/{len(mine)} documented weaknesses {found}.",
             "",
             "| Case | Module | Endpoint | Documented as | Reported | Finding types |",
             "|---|---|---|---|---|---|",
@@ -291,11 +372,17 @@ def main() -> int:
     parser.add_argument("--app", choices=["juice-shop", "dvwa", "all"], default="all")
     parser.add_argument("--json", type=Path)
     parser.add_argument("--markdown", type=Path)
+    parser.add_argument(
+        "--discovery", action="store_true", help="start from the home page with crawling instead of each endpoint"
+    )
+    parser.add_argument(
+        "--module-budget", type=float, default=0.0, help="scanner.module_budget_seconds for --discovery (default 45)"
+    )
     parser.add_argument("--min-recall", type=float, default=0.0, help="exit 1 below this share of cases reported")
     args = parser.parse_args()
     apps = ["juice-shop", "dvwa"] if args.app == "all" else [args.app]
-    outcomes = asyncio.run(run(apps))
-    table = markdown(outcomes)
+    outcomes = asyncio.run(run(apps, discovery=args.discovery, budget=args.module_budget))
+    table = markdown(outcomes, discovery=args.discovery)
     print(table)
     if args.json:
         args.json.write_text(json.dumps([asdict(o) for o in outcomes], indent=2), encoding="utf-8")

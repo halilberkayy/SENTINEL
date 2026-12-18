@@ -197,6 +197,8 @@ class HTTPClient:
         self._auth_cookies: dict[str, str] = {}
         # Surface discovery follows same-host links when the engine enables this.
         self._crawl: bool = False
+        # Site maps of the current scan, keyed by start URL (injection.crawl_site).
+        self._site_maps: dict[str, Any] = {}
         # Client signed in as a second account, set by the engine for two-role
         # authorisation checks (bola_scanner). None when no second identity is given.
         self.alt_identity: HTTPClient | None = None

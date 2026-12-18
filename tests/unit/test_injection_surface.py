@@ -131,6 +131,15 @@ class TestJsonEndpointDiscovery:
     def test_get_without_body_is_ignored(self):
         assert discover_json_endpoints("<script>fetch('/api/x');</script>", "https://a.test/") == []
 
+    @pytest.mark.parametrize("verb", ["post", "put", "patch"])
+    def test_axios_write_calls_with_literal_body(self, verb):
+        html = f"<script>axios.{verb}('/api/profile', {{email: e, role: r}});</script>"
+        endpoints = discover_json_endpoints(html, "https://app.test/")
+        assert endpoints == [("https://app.test/api/profile", verb.upper(), {"email": "1", "role": "1"})]
+
+    def test_axios_with_computed_body_is_skipped(self):
+        assert discover_json_endpoints("<script>axios.post('/api/x', payload);</script>", "https://a.test/") == []
+
 
 class TestOpenApi:
     def test_paths_and_json_bodies_become_points(self):
@@ -189,3 +198,88 @@ class TestSurface:
         point = InjectionPoint(name="q", location="query", method="GET", url="https://x.test/", query={"q": "1"})
         surface = Surface(points=[point, point])
         assert len(surface.dedupe().points) == 1
+
+
+class _FakeResponse:
+    def __init__(self, status: int, body: str) -> None:
+        self.status, self._body = status, body
+        self.headers: dict[str, str] = {}
+
+    async def text(self) -> str:
+        return self._body
+
+
+class _FakeSite:
+    """A client over a dict of path -> html that records every GET."""
+
+    def __init__(self, pages: dict[str, str]) -> None:
+        self.pages, self.requests = pages, []
+
+    async def get(self, url: str):
+        from urllib.parse import urlparse
+
+        parsed = urlparse(url)
+        path = parsed.path + (f"?{parsed.query}" if parsed.query else "")
+        self.requests.append(path)
+        body = self.pages.get(path)
+        return _FakeResponse(200, body) if body is not None else _FakeResponse(404, "")
+
+
+class TestSiteMap:
+    def test_links_keep_their_query_and_skip_logout_and_assets(self):
+        from sentinel_dast.core.injection import _same_host_links
+
+        html = (
+            '<a href="vulnerabilities/fi/?page=include.php">fi</a><a href="logout.php">out</a>'
+            '<a href="styles.css">css</a><a href="https://other.test/x">ext</a><a href="/a?x=1&amp;y=2">a</a>'
+        )
+        links = _same_host_links(html, "http://app.test/", "app.test")
+        assert links == ["http://app.test/vulnerabilities/fi/?page=include.php", "http://app.test/a?x=1&y=2"]
+
+    def test_bundle_routes_from_template_and_string_literals(self):
+        from sentinel_dast.core.injection import bundle_routes
+
+        js = (
+            "get(`${this.hostServer}/rest/products/search?q=${t}`);host=this.hostServer+`/api/Products`;"
+            "url:`./redirect?to=https://github.com/acme`;x='/rest/user/logout';y='https://other.test/api/z'"
+        )
+        routes = bundle_routes(js, "http://app.test/")
+        assert "http://app.test/rest/products/search?q=1" in routes
+        assert "http://app.test/api/Products" in routes
+        assert "http://app.test/redirect?to=https%3A%2F%2Fgithub.com%2Facme" in routes
+        assert not any("logout" in r or "other.test" in r for r in routes)
+
+    async def test_one_crawl_is_shared_and_feeds_the_surface(self):
+        from sentinel_dast.core.injection import crawl_targets, discover_surface
+
+        site = _FakeSite(
+            {
+                "/": '<a href="/search?q=x">s</a><a href="/logout">bye</a><script src="/main.js"></script>',
+                "/search?q=x": '<form method="post" action="/comment"><input name="body"></form>',
+                "/main.js": "fetch(`/api/items?id=${i}`)",
+            }
+        )
+        first = await discover_surface(site, "http://app.test/", crawl=True, include_headers=False)
+        second = await discover_surface(site, "http://app.test/", crawl=True, include_headers=False)
+        names = {(p.name, p.location) for p in first.points}
+        assert {("q", "query"), ("body", "form"), ("id", "query")} <= names
+        assert len(second.points) == len(first.points)
+        assert site.requests.count("/main.js") == 1, "the crawl runs once per client and start URL"
+        assert "/logout" not in site.requests
+        assert await crawl_targets(site, "http://app.test/", "api") == ["http://app.test/api/items"]
+        assert await crawl_targets(site, "http://app.test/", "forms") == ["http://app.test/search?q=x"]
+
+
+def test_get_form_payload_travels_in_the_query_string():
+    html = '<form action="#" method="GET"><input name="id"><input type="submit" name="Submit" value="Submit"></form>'
+    point = next(p for p in points_from_forms(html, "http://t.test/sqli/") if p.name == "id")
+    spec = point.with_payload("1'")
+    assert spec.method == "GET" and spec.data is None
+    assert spec.params == {"id": "1'", "Submit": "Submit"}, "the submit button goes along, as a browser sends it"
+
+
+def test_post_form_payload_stays_in_the_body():
+    html = '<form method="post" action="/login"><input name="user"></form>'
+    point = points_from_forms(html, "http://t.test/")[0]
+    spec = point.with_payload("x")
+    assert spec.method == "POST" and spec.data == {"user": "x"} and not spec.params

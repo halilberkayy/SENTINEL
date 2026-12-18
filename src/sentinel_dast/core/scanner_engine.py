@@ -2,6 +2,7 @@
 
 import asyncio
 import importlib
+import json
 import logging
 import pkgutil
 import time
@@ -60,6 +61,24 @@ OWN_CONNECTION_MODULES = frozenset(
         "ffuf_scanner",
     }
 )
+
+# Modules that test the one URL they are given and never read the injection
+# surface. With crawling on they also run against a few URLs from the site map,
+# picked for what each looks for; otherwise a crawl scan from the home page
+# would never point them at an API route or a parameterised link.
+PAGE_MODULE_TARGETS: dict[str, str] = {
+    "open_redirect": "redirect",
+    "exception_scanner": "query",
+    "cors_scanner": "api",
+    "csrf_scanner": "forms",
+}
+
+
+def _with_url(vuln: Any, url: str) -> Any:
+    """The finding with ``url`` set when the module left it out."""
+    if isinstance(vuln, dict) and not vuln.get("url"):
+        return {**vuln, "url": url}
+    return vuln
 
 
 # ── Lazy Module Registry ──────────────────────────────────────────────
@@ -382,6 +401,8 @@ class ScannerEngine:
         # Modules read this flag when they map the injection surface.
         self.crawl = crawl
         self.http_client._crawl = getattr(self.http_client, "_crawl", False) or crawl
+        # One site map per scan: never reuse a crawl (or its task) from an earlier run.
+        self.http_client._site_maps = {}
 
         if module_names:
             active_module_ids = module_names
@@ -581,6 +602,8 @@ class ScannerEngine:
                 progress_callback(module_id, "starting", 0)
 
             raw_result = await module.scan(url, progress_callback)
+            if self.crawl and module_id in PAGE_MODULE_TARGETS:
+                raw_result = await self._scan_crawled(module, module_id, url, raw_result)
             duration = (datetime.now(UTC) - start).total_seconds()
 
             return ScanResult(
@@ -602,6 +625,52 @@ class ScannerEngine:
                 duration=(datetime.now(UTC) - start).total_seconds(),
                 risk_level="unknown",
             )
+
+    async def _scan_crawled(
+        self, module: BaseScanner, module_id: str, url: str, first: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Run a page-level module on the site-map URLs it is suited to and merge the findings."""
+        from .injection import crawl_targets
+
+        merged = dict(first)
+        # Several URLs now feed one result: each finding says which one it is about,
+        # and the same finding on two URLs stays two findings.
+        vulnerabilities = [_with_url(v, url) for v in first.get("vulnerabilities") or []]
+        seen = {json.dumps(v, sort_keys=True, default=str) for v in vulnerabilities}
+        extra = await crawl_targets(self.http_client, url, PAGE_MODULE_TARGETS[module_id])
+        for target in extra:
+            try:
+                result = await module.scan(target, None)
+            except Exception as exc:  # noqa: BLE001 - one crawled URL must not sink the module
+                logger.debug("Module %s failed on crawled URL %s: %s", module_id, target, exc)
+                continue
+            for vuln in result.get("vulnerabilities") or []:
+                vuln = _with_url(vuln, target)
+                key = json.dumps(vuln, sort_keys=True, default=str)
+                if key not in seen:
+                    seen.add(key)
+                    vulnerabilities.append(vuln)
+        merged["vulnerabilities"] = vulnerabilities
+        if extra:
+            evidence = dict(merged.get("evidence") or {})
+            evidence["crawled_targets"] = extra
+            merged["evidence"] = evidence
+        added = len(vulnerabilities) - len(first.get("vulnerabilities") or [])
+        if added:
+            merged["details"] = (
+                f"{merged.get('details') or ''} Crawled URLs: {added} more finding(s) across {len(extra)} URL(s)."
+            ).strip()
+        if vulnerabilities and not first.get("vulnerabilities"):
+            merged["status"] = "Vulnerable"
+            merged["risk_level"] = max(
+                (str(v.get("severity") or "info").lower() for v in vulnerabilities),
+                key=lambda level: (
+                    ["info", "low", "medium", "high", "critical"].index(level)
+                    if level in ("info", "low", "medium", "high", "critical")
+                    else 0
+                ),
+            )
+        return merged
 
     async def get_scan_summary_async(self) -> dict[str, Any]:
         """Generate high-level statistics with async capability for HTTP stats."""
