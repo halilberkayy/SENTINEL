@@ -1,6 +1,6 @@
 # SENTINEL
 
-Kapsamı kilitli bir web güvenlik platformu. İki katmanı var: pasif denetim ve Blue Team işleri için **SENTINEL Core**, Ed25519 imzalı lisansla açılan aktif testler için **SENTINEL Licensed**. Her istek hedef hostta kalır; başka alan adlarına ancak `--scope` ile izin verirsen gider. Bir bulgu yalnızca yanıt onu kanıtladığında raporlanır.
+Kapsamı kilitli bir web güvenlik platformu. İki katmanı var: pasif denetim ve Blue Team işleri için **SENTINEL Core**, Ed25519 imzalı operatör lisansıyla açılan aktif testler için **SENTINEL Active**. Her istek hedef hostta kalır; başka alan adlarına ancak `--scope` ile izin verirsen gider. Bir bulgu yalnızca yanıt onu kanıtladığında raporlanır.
 
 [English README](../README.md) · [Kullanım Şartları](KULLANIM_SARTLARI.md) · [Güvenlik](../SECURITY.md) · [Bug bounty akışı](BUG_BOUNTY.md)
 
@@ -15,7 +15,7 @@ Kapsamı kilitli bir web güvenlik platformu. İki katmanı var: pasif denetim v
 | Tarayıcı | 63 modül, altı profil (`bounty`, `bounty_full`, `recon`, `injection`, `api`, `config`), keşif sonuçlarından takip modüllerini zincirleyen dashboard otomatik modu, aynı hosttaki link ve formların taranması |
 | Kanıt | 206 payload vektörü, 188'i otomatik doğrulamalı (yansıma, boolean çifti, zaman gecikmesi, kolon sayısı, OOB, alan yankısı); CI'da çalışan bir tespit benchmark lab'ı (12/12 bulundu, 0/12 yanlış pozitif); OWASP Juice Shop'ta 7/7 ve DVWA'da 6/6 belgelenmiş zafiyet (modül doğrudan uç noktaya yöneltildiğinde), tarama ana sayfadan başladığında 6/7 ve 6/6, bkz. `docs/BENCHMARK.md` |
 | Kapsam | Hedef host kilidi, ek alan adları için `--scope`, hariç tutmalı bug bounty program dosyaları, her yönlendirme adımında kapsam kontrolü |
-| Playbook | 9 aşamalı senaryo (4 Core, 5 Licensed), yanlış pozitif elemesi ve kanıt kaydıyla |
+| Playbook | 9 aşamalı senaryo (4 Core, 5 Active), yanlış pozitif elemesi ve kanıt kaydıyla |
 | Blue Team | Hardening puanlayıcı, Python AST taint SAST, IaC denetimi, erişim logu analizi, CISA KEV eşleştirme, doğrulanmış Sigma/ModSecurity/Nginx kuralları, Purple Team döngüsü (`sentinel-purple`), SIEM'e gönderim (Splunk HEC, Elasticsearch, Wazuh için JSONL), zamanlanmış fark taraması (`sentinel-monitor`), hash zincirli denetim kaydıyla SQLite geçmişi, SHA-256 kanıt kasası, olay takibi |
 | Repo denetimi | `sentinel-audit`: diller arası uç nokta, SAST, gizli anahtar, CI/CD ve tedarik zinciri taraması, CI kapısı (`--fail-on`) |
 | Çıktı | JSON, SARIF, Markdown, HTML, PDF ve düz metin; SARIF yüklemesi için GitHub Action (`action.yml`) |
@@ -27,7 +27,7 @@ Kayıtlı 63 modül iki gruba ayrılır.
 
 **SENTINEL Core** lisans anahtarı olmadan çalışır. 21 pasif ve yapılandırma modülünü kapsar (recon, güvenlik başlıkları, CORS, yanlış yapılandırma, politika dosyaları, JS gizli anahtar taraması, bulut depolama, bağımlılıklar, loglama, pasif AI/LLM uç nokta denetimi). Yanında Blue Team araçları gelir: HTTP/TLS/DNS/SRI sertleştirme, Python AST taint SAST, Dockerfile/Kubernetes/Terraform IaC denetimi, Apache/Nginx erişim logu analizi, CISA KEV 2026 eşleştirme, Sigma/ModSecurity/Nginx kural üretimi ve gizli bilgileri otomatik maskeleyen SHA-256 kanıt kasası.
 
-**SENTINEL Licensed** kalan 42 modülü açar: 37 aktif test modülü ve beş üçüncü parti araç sarmalayıcısı (`nmap`, `nuclei`, `ffuf`, `gobuster`, `nikto`). Lisans kontrolü `ScannerEngine`, CLI ve HTTP API katmanlarında çevrimdışı Ed25519 imzasıyla (`SENTINEL-LIC-V1`) yapılır. Lisansların süresi, isteğe bağlı alan adı kısıtı (`--domain`) ve yerel iptal listesi vardır. Alan adı kısıtlı bir lisans her `--scope` alan adını da bir wildcard ile kapsamalıdır; kapsamıyorsa tarama başlamaz.
+**SENTINEL Active** kalan 42 modülü kapsar: 37 aktif test modülü ve beş üçüncü parti araç sarmalayıcısı (`nmap`, `nuclei`, `ffuf`, `gobuster`, `nikto`). Lisans kontrolü `ScannerEngine`, CLI ve HTTP API katmanlarında çevrimdışı Ed25519 imzasıyla (`SENTINEL-LIC-V1`) yapılır. Lisansların süresi, isteğe bağlı alan adı kısıtı (`--domain`) ve yerel iptal listesi vardır. Alan adı kısıtlı bir lisans her `--scope` alan adını da bir wildcard ile kapsamalıdır; kapsamıyorsa tarama başlamaz.
 
 ## Kapsam kilidi
 
@@ -160,11 +160,11 @@ sentinel-program ledger acme
 | `ai_llm_cloud_audit` | AI/LLM, MCP ve bulut yüzeyi | 3 | 9 | Core |
 | `compliance_owasp_baseline` | OWASP 2025/2026 ve uyumluluk ön denetimi | 3 | 11 | Core |
 | `api_posture_review` | Pasif REST, GraphQL ve JWT incelemesi | 2 | 7 | Core |
-| `corporate_web_pentest` | Yetkili OWASP Top 10 web testi | 3 | 16 | Licensed |
-| `api_microservices_pentest` | Yetkili REST, GraphQL, gRPC ve WebSocket testi | 3 | 15 | Licensed |
-| `infra_network_edge_pentest` | Port, kenar servisleri ve üçüncü parti araç zinciri | 3 | 11 | Licensed |
-| `fintech_ecommerce_pentest` | Kimlik, race condition, enjeksiyon, mass assignment | 3 | 15 | Licensed |
-| `bounty_recon_to_report` | Bug bounty: yüzey → enjeksiyon → mantık → OOB | 4 | 22 | Licensed |
+| `corporate_web_pentest` | Yetkili OWASP Top 10 web testi | 3 | 16 | Active |
+| `api_microservices_pentest` | Yetkili REST, GraphQL, gRPC ve WebSocket testi | 3 | 15 | Active |
+| `infra_network_edge_pentest` | Port, kenar servisleri ve üçüncü parti araç zinciri | 3 | 11 | Active |
+| `fintech_ecommerce_pentest` | Kimlik, race condition, enjeksiyon, mass assignment | 3 | 15 | Active |
+| `bounty_recon_to_report` | Bug bounty: yüzey → enjeksiyon → mantık → OOB | 4 | 22 | Active |
 
 ![SENTINEL Otonom Playbooklar](images/playbooks.png)
 
@@ -180,7 +180,7 @@ pip install -e .
 # Web dashboard (varsayılan: 127.0.0.1:8000)
 python3 web_app.py
 
-# Kurumsal REST API (JWT korumalı, varsayılan: 127.0.0.1:8000)
+# REST API (JWT korumalı, varsayılan: 127.0.0.1:8000)
 scanner-api
 
 # CLI'dan pasif temel tarama
@@ -198,13 +198,13 @@ sentinel-audit . --format md --out repo_audit.md --fail-on high
 
 - Yerel dashboard (`web_app.py`) yalnızca loopback adresine bağlanır. Başka bir arayüze açmak için `--allow-remote` (ya da `SENTINEL_WEB_ALLOW_REMOTE=true`) ve en az 24 karakterlik `SENTINEL_WEB_AUTH_TOKEN` ya da `SENTINEL_JWT_SECRET` gerekir; eksikse başlangıç ve `/api/*`, `/ws` kapalı kalır.
 - Tokensız yerel modda dashboard, tarayıcıda açık başka sayfalardan gelebilecek isteklere karşı korunur: yalnızca `Host` başlığı loopback olan istekleri kabul eder (ek host için `SENTINEL_WEB_ALLOWED_HOSTS`), farklı kökenden gelen veri değiştiren istekleri ve WebSocket bağlantılarını reddeder, her sayfayı yalnızca kendi script'lerine izin veren bir CSP ile sunar. Taranan hedeften gelen değerler ekrana basılmadan önce HTML kaçışlanır.
-- Kurumsal API (`scanner-api`) `/api/v1/*` için JWT ister; token yoksa ya da geçersizse `401` döner. `SENTINEL_API_HOST` verilmedikçe `127.0.0.1`'e bağlanır; otomatik yeniden yükleme yalnızca `ENVIRONMENT=development` ya da `SENTINEL_API_RELOAD=1` ile açılır. Docker imajı `0.0.0.0` ile çalışır.
+- REST API (`scanner-api`) `/api/v1/*` için JWT ister; token yoksa ya da geçersizse `401` döner. `SENTINEL_API_HOST` verilmedikçe `127.0.0.1`'e bağlanır; otomatik yeniden yükleme yalnızca `ENVIRONMENT=development` ya da `SENTINEL_API_RELOAD=1` ile açılır. Docker imajı `0.0.0.0` ile çalışır.
 - Harici AI raporlama varsayılan olarak kapalıdır. Açmak için `SENTINEL_AI_OPT_IN=true` ve istekte `opt_in_external_ai=true` gerekir; gönderilen özetten sorgu parametreleri, gizli bilgiler, ham başlıklar, çerezler ve ham kanıt çıkarılır.
 
 ### Lisans yönetimi
 
 ```bash
-# Yönetici makinesi: imza anahtar çifti ve yerel kurumsal lisans
+# Yönetici makinesi: imza anahtar çifti ve yerel yönetici lisansı
 sentinel-license admin-init --holder "Ad Soyad" --email "admin@firma.com"
 
 # Yetkili uzman için alan adına kilitli lisans
@@ -236,8 +236,10 @@ poetry run pytest tests/ -o addopts= -q
 
 ## Kullanım şartları
 
-SENTINEL'i kullanmak [KULLANIM_SARTLARI.md](KULLANIM_SARTLARI.md) dosyasını kabul etmek demektir: her hedef için yazılı yetki, güncel kapsam dosyaları, paylaşılmayan lisanslar ve bulguların sistem sahibine bildirilmesi. Şartlar lisanstaki kullanıcı yükümlülüklerini özetler; fark çıkarsa [LICENSE](../LICENSE) geçerlidir.
+SENTINEL'i kullanmak [KULLANIM_SARTLARI.md](KULLANIM_SARTLARI.md) dosyasını kabul etmek demektir: her hedef için yazılı yetki, güncel kapsam dosyaları, paylaşılmayan lisanslar ve bulguların sistem sahibine bildirilmesi. Bunlar aracı çalıştırmanın kurallarıdır; lisansın verdiği hiçbir hakkı geri almaz.
 
 ## Lisans
 
-[SENTINEL Dual-Tier Source-Available & Commercial License](../LICENSE), Telif Hakkı 2024-2026 Halil Berkay Şahin.
+[Apache License 2.0](../LICENSE), Telif Hakkı 2024-2026 Halil Berkay Şahin. Ayrıca bkz. [NOTICE](../NOTICE).
+
+Aktif modülleri açan Ed25519 lisans kontrolü kodun bir parçasıdır, satış lisansı değildir: aktif testi kimin hangi alan adlarında çalıştırabileceğini kaydeder. Apache-2.0, kodun her yeri gibi bu kontrolü de değiştirmene izin verir.

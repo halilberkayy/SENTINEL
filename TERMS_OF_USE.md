@@ -1,8 +1,9 @@
 # SENTINEL Terms of Use
 
-These terms describe what you agree to when you install or run SENTINEL. They restate the
-operator duties in the [LICENSE](LICENSE) in plain language and add the working rules this
-project expects. If the two ever differ, the LICENSE governs.
+These are the working rules this project expects from anyone who runs SENTINEL. The right
+to use, change and share the code comes from the Apache License 2.0 in [LICENSE](LICENSE),
+and these rules take none of it away. The duty to get authorization comes from the law, which
+applies whatever either document says.
 
 [Türkçe](docs/KULLANIM_SARTLARI.md)
 
@@ -33,12 +34,14 @@ A program's published policy is the authorization, so it is also the limit:
   `sentinel-program scan`) and pick profiles to match; SENTINEL cannot read rules that are not
   in the program file.
 
-## 3. The Licensed tier
+## 3. The Active tier
 
 - Active testing modules and the third-party tool wrappers run only with a valid Ed25519
-  license issued to you or your organization.
-- Do not share, resell or sublicense a license token.
-- Do not bypass, patch or disable the license check or the scope lock.
+  license token issued to you or your organization. The token is an authorization record:
+  it names who may run active tests and, if restricted, against which domains.
+- Do not share a token issued to you; ask its issuer for your own.
+- Apache-2.0 lets you change the code, the license check and the scope lock included. A build
+  without them loses the protection they give, and the duties in section 1 stay with you.
 - A revoked or expired license stops working on the next check; stop using it before then.
 
 ## 4. What SENTINEL is not for
@@ -66,9 +69,10 @@ its owner has had the chance to fix them, unless the engagement terms say otherw
 
 ## 7. No warranty
 
-SENTINEL is provided as is, without warranty. You are solely responsible for obtaining and
-checking authorization and for the consequences of each scan you run (LICENSE §4). A finding
-is evidence to review, not a guarantee; a clean report does not prove a system is secure.
+SENTINEL is provided as is, without warranty (Apache License 2.0, sections 7 and 8). You are
+solely responsible for obtaining and checking authorization and for the consequences of each
+scan you run. A finding is evidence to review, not a guarantee; a clean report does not prove
+a system is secure.
 
 ## 8. Changes
 

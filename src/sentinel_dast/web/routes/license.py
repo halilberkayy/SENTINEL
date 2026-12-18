@@ -19,7 +19,7 @@ router = APIRouter()
 # ── Licensing ────────────────────────────────────────────────────────
 @router.get("/api/license/status")
 async def get_license_status():
-    """Return current offensive license status (defensive/Blue Team modules are always free)."""
+    """Return current offensive license status (defensive/Blue Team modules never need one)."""
     return get_license_manager().get_status()
 
 

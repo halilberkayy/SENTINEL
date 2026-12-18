@@ -1,7 +1,7 @@
 """
 FFuf Integration Module — High-speed web content and parameter fuzzing via ffuf.
 
-Licensed offensive module: executes ffuf with auto-calibration (-ac) to suppress
+Active-tier module: executes ffuf with auto-calibration (-ac) to suppress
 soft-404 false positives and parses JSON discovery results.
 """
 

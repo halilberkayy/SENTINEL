@@ -1,5 +1,5 @@
 """
-Enterprise CLI display utilities for SENTINEL.
+CLI display utilities for SENTINEL.
 
 Restrained, high-signal terminal presentation (inspired by trivy / gh / semgrep):
   - Compact institutional header with live Ed25519 license tier badge
@@ -96,13 +96,13 @@ def show_module_menu() -> list[str]:
             tier_cell = "[cyan]Defensive[/cyan]"
             access_cell = "[green]Available[/green]"
         else:
-            tier_cell = "[red]Licensed[/red]"
-            access_cell = "[green]Active[/green]" if is_licensed else "[dim]License Required[/dim]"
+            tier_cell = "[red]Active[/red]"
+            access_cell = "[green]Unlocked[/green]" if is_licensed else "[dim]License Required[/dim]"
         table.add_row(str(idx), mid, tier_cell, access_cell)
 
     console.print(table)
     console.print(
-        "[dim]Enter numbers (e.g. 1,2,5), [white]defensive[/white] for all free modules, "
+        "[dim]Enter numbers (e.g. 1,2,5), [white]defensive[/white] for every module that needs no license, "
         "or [white]all[/white] for every registered module.[/dim]"
     )
 
@@ -142,7 +142,7 @@ def show_scan_info(url: str, modules: list[str], output_format: str) -> None:
 
 
 def show_scan_results(results: list[Any], summary: dict[str, Any]) -> None:
-    """Display restrained enterprise assessment summary and per-module breakdown."""
+    """Display the assessment summary and per-module breakdown."""
     console.print()
     console.print(Rule("[bold white]Assessment Summary[/bold white]", style="bright_black"))
 

@@ -1,4 +1,4 @@
-"""Unit tests for Scan Diff regression engine, Export API, and Enterprise CLI dynamic catalog."""
+"""Unit tests for Scan Diff regression engine, Export API, and the CLI dynamic catalog."""
 
 from __future__ import annotations
 

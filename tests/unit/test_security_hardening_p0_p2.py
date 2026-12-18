@@ -335,7 +335,7 @@ def test_release_version_and_docker_oci_metadata_aligned() -> None:
     assert m_arg.group(1) == pyproject_version
     assert 'org.opencontainers.image.version="${SENTINEL_VERSION}"' in dockerfile_text
     assert 'org.opencontainers.image.licenses="MIT"' not in dockerfile_text
-    assert "Proprietary" in dockerfile_text
+    assert 'org.opencontainers.image.licenses="Apache-2.0"' in dockerfile_text
 
 
 def test_requirements_txt_matches_poetry_lock() -> None:

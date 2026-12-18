@@ -3,7 +3,7 @@ name = "sentinel-dast"
 version = "6.1.0"
 description = "Scope-locked web security scanner (DAST) for authorized testing: evidence-backed findings, SARIF output, GitHub Action."
 authors = ["Halil Berkay Şahin <halilberkaysahin@gmail.com>"]
-license = "Proprietary"
+license = "Apache-2.0"
 readme = "README.md"
 homepage = "https://github.com/halilberkayy/SENTINEL"
 repository = "https://github.com/halilberkayy/SENTINEL"
@@ -15,7 +15,7 @@ classifiers = [
     "Intended Audience :: Information Technology",
     "Operating System :: OS Independent",
     "Intended Audience :: Developers",
-    "License :: Other/Proprietary License",
+    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",

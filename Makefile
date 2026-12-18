@@ -8,7 +8,7 @@ RED := \033[0;31m
 NC := \033[0m # No Color
 
 help: ## Show this help message
-	@echo "$(BLUE)Enterprise Vulnerability Scanner v5.0.0$(NC)"
+	@echo "$(BLUE)SENTINEL web security platform$(NC)"
 	@echo "$(GREEN)Available commands:$(NC)"
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  $(YELLOW)%-20s$(NC) %s\n", $$1, $$2}'
 
@@ -230,8 +230,8 @@ docs-serve: ## Serve documentation locally
 
 # Info
 version: ## Show version info
-	@echo "$(BLUE)Enterprise Vulnerability Scanner$(NC)"
-	@echo "Version: $(GREEN)5.0.0$(NC)"
+	@echo "$(BLUE)SENTINEL$(NC)"
+	@echo "Version: $(GREEN)$$(poetry version -s 2>/dev/null || grep -m1 '^version' pyproject.toml | cut -d'"' -f2)$(NC)"
 	@poetry --version
 	@python --version
 

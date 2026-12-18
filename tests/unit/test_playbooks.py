@@ -97,7 +97,7 @@ async def test_playbook_runner_enforces_license_and_executes_stages_sequentially
     assert report["defensive_rules"] is not None
     assert report["evidence_id"] is not None
 
-    # Licensed offensive playbook passes gate
+    # Active-tier playbook passes the gate with a license
     token = issue_license(priv_pem, "Authorized Pentester", "pro@sec.example", "RedTeam", expires_days=30)
     licensed_mgr = LicenseManager(
         public_key_pem=pub_pem, license_token=token, revocation_file=tmp_path / "revoked.json"

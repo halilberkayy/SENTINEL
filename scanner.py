@@ -4,7 +4,7 @@ SENTINEL — Red Team & Blue Team Security Platform
 Thin wrapper that delegates to sentinel_dast.cli package.
 
 Developed by: Halil Berkay Sahin
-License: MIT
+License: Apache-2.0
 """
 
 import sys

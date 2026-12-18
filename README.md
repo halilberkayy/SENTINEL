@@ -1,10 +1,10 @@
 # SENTINEL
 
-A scope-locked web security platform split into two tiers: **SENTINEL Core** for passive auditing and Blue Team operations, and **SENTINEL Licensed** for active assessments gated by Ed25519 signatures. Every request stays on the target host unless you pass `--scope`, and findings are only raised when a response actually proves them.
+A scope-locked web security platform split into two tiers: **SENTINEL Core** for passive auditing and Blue Team operations, and **SENTINEL Active** for active assessments, which run only with an Ed25519-signed operator license. Every request stays on the target host unless you pass `--scope`, and findings are only raised when a response actually proves them.
 
 [![CI](https://github.com/halilberkayy/SENTINEL/actions/workflows/ci.yml/badge.svg)](https://github.com/halilberkayy/SENTINEL/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue.svg)](https://python.org)
-[![License: Dual-Tier](https://img.shields.io/badge/license-Core%20%2B%20Licensed-red.svg)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 [Türkçe README](docs/README.tr.md) · [Terms of Use](TERMS_OF_USE.md) · [Security](SECURITY.md) · [Bug bounty workflow](docs/BUG_BOUNTY.md)
 
@@ -19,7 +19,7 @@ A scope-locked web security platform split into two tiers: **SENTINEL Core** for
 | Scanner | 63 modules, six profiles (`bounty`, `bounty_full`, `recon`, `injection`, `api`, `config`), auto mode in the dashboard that chains follow-up modules from what discovery finds, crawling of same-host links and forms |
 | Proof | 206 payload vectors, 188 of them with an automatic oracle (reflection, boolean pair, time delay, column count, OOB, field echo); a detection benchmark lab in CI (12/12 found, 0/12 false positives); OWASP Juice Shop 7/7 and DVWA 6/6 documented weaknesses with each module pointed at the endpoint, 6/7 and 6/6 when the scan starts from the home page, see `docs/BENCHMARK.md` |
 | Scope | Target-host lock, `--scope` for extra domains, bug bounty program files with exclusions, redirect checks on every hop |
-| Playbooks | 9 multi-stage scenarios (4 Core, 5 Licensed) with false-positive review and an evidence record |
+| Playbooks | 9 multi-stage scenarios (4 Core, 5 Active) with false-positive review and an evidence record |
 | Blue Team | Hardening grader, Python AST taint SAST, IaC checks, access log analysis, CISA KEV matching, validated Sigma/ModSecurity/Nginx rules, Purple Team loop (`sentinel-purple`), SIEM export (Splunk HEC, Elasticsearch, JSONL for Wazuh), scheduled diff scans (`sentinel-monitor`), SQLite history with a hash-chained audit log, SHA-256 evidence vault, incident tracker |
 | Repo audit | `sentinel-audit`: endpoints, SAST, secrets, CI/CD and supply chain across languages, with a CI gate (`--fail-on`) |
 | Output | JSON, SARIF, Markdown, HTML, PDF and plain text exports; a GitHub Action (`action.yml`) for SARIF upload |
@@ -31,7 +31,7 @@ SENTINEL ships with 63 registered modules.
 
 **SENTINEL Core** runs out of the box with no license key. It covers 21 passive and posture modules (recon, security headers, CORS, misconfiguration, policy files, JavaScript secret detection, cloud storage, dependencies, logging, and passive AI/LLM endpoint exposure) plus the full Blue Team Workbench: HTTP/TLS/DNS/SRI hardening, Python AST taint SAST, Dockerfile/Kubernetes/Terraform IaC checks, Apache/Nginx access log threat analysis, CISA KEV 2026 matching, Sigma/ModSecurity/Nginx rule generation, and a SHA-256 evidence vault with automatic secret redaction.
 
-**SENTINEL Licensed** enables the remaining 42 modules: 37 active testing modules plus the five third-party tool wrappers (`nmap`, `nuclei`, `ffuf`, `gobuster`, `nikto`). Access is enforced inside `ScannerEngine`, the CLI, and the HTTP API via offline Ed25519 tokens (`SENTINEL-LIC-V1`). Licenses support expiration dates, optional domain restrictions (`--domain`), and local revocation. A domain-restricted license has to cover every `--scope` domain too, through a wildcard, or the scan refuses to start.
+**SENTINEL Active** covers the remaining 42 modules: 37 active testing modules plus the five third-party tool wrappers (`nmap`, `nuclei`, `ffuf`, `gobuster`, `nikto`). Access is enforced inside `ScannerEngine`, the CLI, and the HTTP API via offline Ed25519 tokens (`SENTINEL-LIC-V1`). Licenses support expiration dates, optional domain restrictions (`--domain`), and local revocation. A domain-restricted license has to cover every `--scope` domain too, through a wildcard, or the scan refuses to start.
 
 ## Scope lock
 
@@ -205,11 +205,11 @@ Instead of selecting modules by hand for every engagement, `sentinel-playbook` r
 | `ai_llm_cloud_audit` | AI/LLM, MCP, and cloud-native exposure | 3 | 9 | Core |
 | `compliance_owasp_baseline` | OWASP 2025/2026 and compliance pre-audit | 3 | 11 | Core |
 | `api_posture_review` | Passive REST, GraphQL, and JWT review | 2 | 7 | Core |
-| `corporate_web_pentest` | Authorized OWASP Top 10 web assessment | 3 | 16 | Licensed |
-| `api_microservices_pentest` | Authorized REST, GraphQL, gRPC, and WebSocket test | 3 | 15 | Licensed |
-| `infra_network_edge_pentest` | Ports, edge services, and third-party toolchain | 3 | 11 | Licensed |
-| `fintech_ecommerce_pentest` | Auth, race conditions, injection, mass assignment | 3 | 15 | Licensed |
-| `bounty_recon_to_report` | Bug bounty: surface → injection → logic → OOB | 4 | 22 | Licensed |
+| `corporate_web_pentest` | Authorized OWASP Top 10 web assessment | 3 | 16 | Active |
+| `api_microservices_pentest` | Authorized REST, GraphQL, gRPC, and WebSocket test | 3 | 15 | Active |
+| `infra_network_edge_pentest` | Ports, edge services, and third-party toolchain | 3 | 11 | Active |
+| `fintech_ecommerce_pentest` | Auth, race conditions, injection, mass assignment | 3 | 15 | Active |
+| `bounty_recon_to_report` | Bug bounty: surface → injection → logic → OOB | 4 | 22 | Active |
 
 ![SENTINEL Playbooks](docs/images/playbooks.png)
 
@@ -225,7 +225,7 @@ pip install -e .
 # Start the local web dashboard (binds to 127.0.0.1:8000 by default)
 python3 web_app.py
 
-# Start the Enterprise REST API (JWT-authenticated; binds 127.0.0.1:8000 by default)
+# Start the REST API (JWT-authenticated; binds 127.0.0.1:8000 by default)
 scanner-api
 # The Docker image runs: uvicorn sentinel_dast.api.app:app --host 0.0.0.0 --port 8000
 
@@ -246,13 +246,13 @@ sentinel-audit . --format md --out repo_audit.md --fail-on high
 
 - **Local Dashboard (`web_app.py` / `sentinel_dast.web.app`)** binds strictly to loopback (`127.0.0.1:8000`) by default. To expose it on a non-loopback interface, you must explicitly opt in (`--allow-remote` or `SENTINEL_WEB_ALLOW_REMOTE=true`) **and** configure `SENTINEL_WEB_AUTH_TOKEN` (minimum 24 characters) or `SENTINEL_JWT_SECRET` / `JWT_SECRET_KEY`; startup and `/api/*` + `/ws` fail closed when authentication is missing.
 - **Tokenless local mode is guarded against hostile pages.** A page open in the same browser could otherwise reach `127.0.0.1`. The dashboard answers only requests whose `Host` is a loopback name (add more with `SENTINEL_WEB_ALLOWED_HOSTS`), refuses cross-origin state-changing requests and WebSocket handshakes, and serves every page with a Content-Security-Policy that allows only its own scripts. Values that come from scanned targets are HTML-escaped before they are rendered.
-- **Enterprise API (`scanner-api` / `sentinel_dast.api.app`)** is the containerized production service (`Dockerfile` default `CMD`), enforcing JWT authentication on `/api/v1/*` (missing or invalid tokens get `401`) and exposing `/health`, `/ready`, `/metrics`, and `/`. `scanner-api` binds to `127.0.0.1` unless `SENTINEL_API_HOST` is set; auto-reload is on only with `ENVIRONMENT=development` or `SENTINEL_API_RELOAD=1` (`make run-api` sets the former).
+- **REST API (`scanner-api` / `sentinel_dast.api.app`)** is the containerized production service (`Dockerfile` default `CMD`), enforcing JWT authentication on `/api/v1/*` (missing or invalid tokens get `401`) and exposing `/health`, `/ready`, `/metrics`, and `/`. `scanner-api` binds to `127.0.0.1` unless `SENTINEL_API_HOST` is set; auto-reload is on only with `ENVIRONMENT=development` or `SENTINEL_API_RELOAD=1` (`make run-api` sets the former).
 - **Outbound AI reporting** is disabled by default. Generating AI narratives via `/api/ai/generate` or `AINarrator` requires explicit opt-in (`SENTINEL_AI_OPT_IN=true` and `opt_in_external_ai=true`), and outbound prompts use an allowlisted summary with URL query strings, secrets, raw headers, cookies, and raw evidence stripped. Local exports (`/api/scans/{scan_id}/export` in JSON, SARIF, Markdown, and HTML) remain fully offline.
 
 ### Managing Ed25519 licenses
 
 ```bash
-# Administrator machine: create signing keypair and activate local enterprise license
+# Administrator machine: create a signing keypair and activate a local admin license
 sentinel-license admin-init --holder "Admin Name" --email "admin@company.com"
 
 # Issue a scoped license for an authorized security specialist
@@ -291,8 +291,10 @@ Security disclosures: [SECURITY.md](SECURITY.md)
 
 ## Terms of use
 
-Using SENTINEL means accepting [TERMS_OF_USE.md](TERMS_OF_USE.md) ([Türkçe](docs/KULLANIM_SARTLARI.md)): written authorization for every target, scope files kept current, licenses not shared, and findings reported to the system owner. The terms summarize the operator duties in the license; where they differ, [LICENSE](LICENSE) governs.
+Using SENTINEL means accepting [TERMS_OF_USE.md](TERMS_OF_USE.md) ([Türkçe](docs/KULLANIM_SARTLARI.md)): written authorization for every target, scope files kept current, licenses not shared, and findings reported to the system owner. They are working rules for running the tool; they take away none of the rights the license gives.
 
 ## License
 
-[SENTINEL Dual-Tier Source-Available & Commercial License](LICENSE), Copyright 2024-2026 Halil Berkay Şahin.
+[Apache License 2.0](LICENSE), Copyright 2024-2026 Halil Berkay Şahin. See [NOTICE](NOTICE).
+
+The Ed25519 license check that unlocks active modules is part of the code, not a sales license: it records who may run active tests and against which domains. Apache-2.0 lets you change it like any other part of the code.

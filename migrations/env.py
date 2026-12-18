@@ -1,6 +1,6 @@
 """
 Alembic Environment Configuration
-Database migration environment setup for Enterprise Scanner
+Database migration environment setup for SENTINEL
 """
 
 from logging.config import fileConfig

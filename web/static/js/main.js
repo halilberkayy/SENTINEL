@@ -198,8 +198,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 const tierBadge = mod.requires_license
                     ? (locked
-                        ? '<span style="margin-left:auto;font-size:10px;opacity:0.85" title="Signed license required"><i class="fa-solid fa-lock"></i> Licensed</span>'
-                        : '<span style="margin-left:auto;font-size:10px;color:var(--green)" title="License active"><i class="fa-solid fa-unlock"></i> Licensed</span>')
+                        ? '<span style="margin-left:auto;font-size:10px;opacity:0.85" title="Signed license required"><i class="fa-solid fa-lock"></i> Active</span>'
+                        : '<span style="margin-left:auto;font-size:10px;color:var(--green)" title="License active"><i class="fa-solid fa-unlock"></i> Active</span>')
                     : '';
 
                 unit.innerHTML = `
@@ -211,7 +211,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 unit.onclick = () => {
                     if (unit.dataset.locked === 'true') {
                         showToast(
-                            'Active/offensive modules require an authorized license. Activate your license in Settings (Defensive & Blue Team modules are free).',
+                            'Active testing modules need a signed operator license. Activate one in Settings (Defensive & Blue Team modules need no license).',
                             'License Required',
                             'warning',
                             6000
@@ -1166,12 +1166,12 @@ document.addEventListener('DOMContentLoaded', () => {
             const details = document.getElementById('license-details');
 
             if (st.licensed) {
-                const label = `Offensive Licensed · ${st.holder_name || 'Authorized'}`;
+                const label = `Active tier unlocked · ${st.holder_name || 'Authorized'}`;
                 if (headerBadge) { headerBadge.textContent = label; headerBadge.style.color = 'var(--green)'; }
                 if (statusBadge) { statusBadge.textContent = `ACTIVE (${st.days_remaining}d left)`; statusBadge.style.color = 'var(--green)'; }
                 if (details) {
                     const scope = st.allowed_domains?.length ? st.allowed_domains.join(', ') : 'Any authorized engagement scope';
-                    details.innerHTML = `<strong>Licensed to:</strong> ${escapeHtml(st.holder_name)} (${escapeHtml(st.holder_email)}) · <strong>Org:</strong> ${escapeHtml(st.organization)} · <strong>ID:</strong> <code>${escapeHtml(st.license_id)}</code> · <strong>Scope:</strong> ${escapeHtml(scope)}`;
+                    details.innerHTML = `<strong>Issued to:</strong> ${escapeHtml(st.holder_name)} (${escapeHtml(st.holder_email)}) · <strong>Org:</strong> ${escapeHtml(st.organization)} · <strong>ID:</strong> <code>${escapeHtml(st.license_id)}</code> · <strong>Scope:</strong> ${escapeHtml(scope)}`;
                 }
             } else {
                 if (headerBadge) { headerBadge.textContent = 'Defensive Mode (Offensive Locked)'; headerBadge.style.color = 'var(--yellow)'; }
@@ -1787,7 +1787,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const card = document.createElement('div');
             card.className = pb.locked ? 'playbook-card locked' : 'playbook-card';
             const badge = pb.requires_license
-                ? (pb.locked ? '<span class="status-pill warn">Licensed · Locked</span>' : '<span class="status-pill ok">Licensed · Active</span>')
+                ? (pb.locked ? '<span class="status-pill warn">Active · Locked</span>' : '<span class="status-pill ok">Active · Unlocked</span>')
                 : '<span class="status-pill ok">Core</span>';
             const stagesHtml = (pb.stages || []).map(st => `
                 <div class="pb-stage-row">

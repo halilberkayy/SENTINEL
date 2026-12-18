@@ -1,8 +1,8 @@
 """
-SENTINEL Offensive License Management CLI (`sentinel-license`).
+SENTINEL operator license CLI (`sentinel-license`).
 
-Administrators use `keygen`, `issue`, and `revoke` to authorize vetted
-cybersecurity professionals for active/offensive assessment modules.
+Administrators use `keygen`, `issue`, and `revoke` to record which operators are
+authorized to run active testing modules, and against which domains.
 Operators use `activate`, `verify`, and `status` to manage their local license.
 """
 
@@ -78,7 +78,7 @@ def license_cli() -> None:
 @click.option("--org", default="SENTINEL Administration", help="Organization name")
 @click.option("--days", default=3650, type=int, help="Admin license validity in days (default: 10 years)")
 def admin_init_cmd(holder: str, email: str, org: str, days: int) -> None:
-    """One-step admin setup: generate Ed25519 keypair (if missing) and activate an Enterprise Admin license locally."""
+    """One-step admin setup: generate Ed25519 keypair (if missing) and activate an admin license (tier `enterprise`, no domain restriction) locally."""
     priv_path = Path("config/license_private.pem")
     pub_path = Path("config/license_public.pem")
 
@@ -113,7 +113,7 @@ def admin_init_cmd(holder: str, email: str, org: str, days: int) -> None:
             f"[cyan]Private key (KEEP SECRET, never share):[/cyan] {priv_path}\n"
             f"[cyan]Public key (ship with app):[/cyan] {pub_path}\n"
             f"[cyan]Admin License ID:[/cyan] {info.license_id}\n"
-            f"[cyan]Tier:[/cyan] enterprise (unrestricted scope, {info.days_remaining} days left)\n"
+            f"[cyan]Tier:[/cyan] enterprise (no domain restriction, {info.days_remaining} days left)\n"
             f"[cyan]Saved to:[/cyan] config/sentinel.lic",
             title="SENTINEL ADMIN READY",
             border_style="green",
@@ -279,7 +279,7 @@ def status_cmd() -> None:
     table.add_column("Field", style="cyan")
     table.add_column("Value", style="white")
     table.add_row(
-        "Offensive Licensed", "[green]YES[/green]" if st["licensed"] else "[red]NO (Defensive-only mode)[/red]"
+        "Active Tier Unlocked", "[green]YES[/green]" if st["licensed"] else "[red]NO (Defensive-only mode)[/red]"
     )
     table.add_row("Public Key Configured", "Yes" if st["public_key_configured"] else "No")
     table.add_row("Status", st["reason"])
@@ -291,7 +291,7 @@ def status_cmd() -> None:
         table.add_row("Expires", f"{st['expires_at']} ({st['days_remaining']} days remaining)")
         table.add_row("Allowed Domains", ", ".join(st["allowed_domains"]) or "Any authorized scope")
     table.add_row("Core Modules (Defensive)", str(len(DEFENSIVE_MODULES)))
-    table.add_row("Licensed Modules (Active)", str(len(OFFENSIVE_MODULES)))
+    table.add_row("Active Modules (Offensive)", str(len(OFFENSIVE_MODULES)))
     console.print(table)
 
 
