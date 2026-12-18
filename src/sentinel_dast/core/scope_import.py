@@ -15,9 +15,17 @@ Sources:
   ``endpoint`` and ``tier.value`` (an "Out Of Scope" tier is an exclusion), and
   ``rulesOfEngagement.content.testingRequirements`` for the required
   User-Agent and request header.
+* Bugcrowd Hacker API v1 (OpenAPI spec at
+  docs.bugcrowd.com/hacker-api-specs/hacker-api-1.0.0.yml):
+  ``GET /v1/engagements`` and ``/v1/engagements/{id}/scope`` with
+  ``Authorization: Token <id>:<secret>`` (BUGCROWD_API_TOKEN, scope
+  ``read:engagement_list``). US and EU hosts are separate and a token works on
+  one only. Scope is ``in_scope[]`` and ``out_of_scope[]`` with ``type`` and
+  ``value``; while an engagement is paused names come back as ``REDACTED``,
+  and such a scope is refused rather than imported with holes in it.
 * A plain text list, for platforms without a researcher API this tool uses
-  (Bugcrowd, YesWeHack): one target per line, ``-`` or ``!`` in front of an
-  exclusion, ``#`` for comments.
+  (YesWeHack): one target per line, ``-`` or ``!`` in front of an exclusion,
+  ``#`` for comments.
 
 Assets SENTINEL cannot test (mobile apps, source code, hardware, CIDR ranges)
 are listed in the program notes rather than dropped silently. Assets marked
@@ -50,6 +58,7 @@ from .programs import (
 
 HACKERONE_API = "https://api.hackerone.com/v1"
 INTIGRITI_API = "https://api.intigriti.com/external/researcher/v1"
+BUGCROWD_API = {"us": "https://hacker-api.bugcrowd.com", "eu": "https://hacker-api.eu.bugcrowd.net"}
 PAGE_SIZE = 100
 MAX_PAGES = 100
 _HOST_TYPES = {"url", "domain", "api", "website"}
@@ -428,3 +437,157 @@ async def fetch_hackerone_scope(
             # Follow pagination only on the API host: the token goes with it.
             url = next_url if isinstance(next_url, str) and next_url.startswith(api_base.rstrip("/")) else None
     return pages
+
+
+# ── Bugcrowd ──────────────────────────────────────────────────────────
+# Target categories from the Hacker API spec ("website", "api", "ip_address",
+# "android", ...). Anything else keeps its name and lands in "not imported".
+_BUGCROWD_TYPES = {"website": "website", "api": "api", "ip_address": "ip_address"}
+_REDACTED = "REDACTED"
+
+
+def assets_from_bugcrowd(scope: dict[str, Any]) -> list[ScopeAsset]:
+    """
+    Scope assets from a ``GET /v1/engagements/{id}/scope`` response.
+
+    A paused engagement returns target names as ``REDACTED``; importing that
+    would drop exclusions, so it is refused. An out-of-scope entry without a
+    value cannot be enforced, which ``program_from_import`` reports.
+    """
+    in_scope = scope.get("in_scope") or []
+    out_of_scope = scope.get("out_of_scope") or []
+    if any(str(item.get("value") or "").strip() == _REDACTED for item in [*in_scope, *out_of_scope]):
+        raise ScopeImportError(
+            "The engagement is paused, so Bugcrowd returns its targets as REDACTED. Import it once it is running."
+        )
+    assets = []
+    for item in in_scope:
+        value = str(item.get("value") or "").strip()
+        if not value:
+            continue
+        kind = str(item.get("type") or "").strip().lower()
+        instruction = "\n".join(
+            str(item.get(key) or "") for key in ("description", "target_group_description") if item.get(key)
+        )
+        assets.append(
+            ScopeAsset(
+                identifier=value,
+                asset_type=_BUGCROWD_TYPES.get(kind, kind or "other"),
+                in_scope=True,
+                instruction=instruction,
+            )
+        )
+    for item in out_of_scope:
+        kind = str(item.get("type") or "").strip().lower()
+        value = str(item.get("value") or "").strip() or f"<unnamed {kind or 'target'}>"
+        assets.append(
+            ScopeAsset(
+                identifier=value,
+                asset_type=_BUGCROWD_TYPES.get(kind, kind or "other"),
+                in_scope=False,
+                instruction=str(item.get("reason") or ""),
+            )
+        )
+    return assets
+
+
+def notes_from_bugcrowd(engagement: dict[str, Any], scope: dict[str, Any]) -> list[str]:
+    """Engagement state, safe harbor and the VRT exclusions, for the program notes."""
+    attributes = engagement.get("attributes") or {}
+    notes: list[str] = []
+    state = str(attributes.get("state") or "")
+    if state and state != "in_progress":
+        notes.append(f"Bugcrowd engagement state: {state}.")
+    if attributes.get("safe_harbor_status"):
+        notes.append(f"Safe harbor: {attributes['safe_harbor_status']}.")
+    elif engagement:
+        notes.append("The engagement does not state safe harbor.")
+    for rule in scope.get("vrt_exclusions") or []:
+        ids = ", ".join(str(v.get("id")) for v in rule.get("vrt_ids") or [] if v.get("id"))
+        applies = (
+            "all targets"
+            if rule.get("all_targets")
+            else ", ".join(
+                str(t.get("name")) for t in [*(rule.get("targets") or []), *(rule.get("target_groups") or [])]
+            )
+        )
+        line = f"VRT {rule.get('exclusion_type') or 'exclusion'}: {ids or 'unspecified'} ({applies or 'see brief'})"
+        if rule.get("notes"):
+            line += f": {rule['notes']}"
+        notes.append(line)
+    return notes
+
+
+def bugcrowd_token_header(token: str) -> str:
+    """The Authorization value: the token as copied already starts with "Token"."""
+    token = token.strip()
+    return token if token.lower().startswith("token ") else f"Token {token}"
+
+
+async def fetch_bugcrowd_engagement(
+    engagement: str, token: str, *, region: str = "us", api_base: str | None = None
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """
+    ``(engagement, scope, brief)`` by engagement id, or by code or name.
+
+    The brief is optional (404 ``brief_not_published``) and returned empty then.
+    """
+    base = (api_base or BUGCROWD_API[region]).rstrip("/")
+    headers = {"Authorization": bugcrowd_token_header(token), "Accept": "application/json"}
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
+
+        async def get(path: str, *, optional: bool = False) -> Any:
+            async with session.get(f"{base}{path}", headers=headers, allow_redirects=False) as response:
+                if response.status == 401:
+                    raise PermissionError(
+                        "Bugcrowd rejected the API token (401). Check it has not expired and matches the "
+                        f"platform ({region.upper()})."
+                    )
+                if response.status == 403:
+                    raise PermissionError(
+                        "Bugcrowd refused the request (403): the token needs the read:engagement_list scope "
+                        "and a verified identity."
+                    )
+                if response.status == 404:
+                    if optional:
+                        return {}
+                    raise LookupError(
+                        f"Bugcrowd engagement '{engagement}' not found, not visible to this account, "
+                        "or its scope is not published."
+                    )
+                if response.status == 429:
+                    retry = response.headers.get("Retry-After", "")
+                    raise RuntimeError(f"Bugcrowd rate limit reached; retry after {retry or 'a minute'} seconds.")
+                response.raise_for_status()
+                return await response.json()
+
+        found: dict[str, Any] | None = None
+        if _UUID_RE.match(engagement):
+            found = dict((await get(f"/v1/engagements/{engagement}")).get("data") or {})
+        else:
+            wanted = engagement.strip().lower()
+            offset = 0
+            while found is None and offset < MAX_PAGES * PAGE_SIZE:
+                listing = await get(f"/v1/engagements?limit={PAGE_SIZE}&offset={offset}")
+                records = listing.get("data") or []
+                found = next(
+                    (
+                        r
+                        for r in records
+                        if wanted
+                        in {
+                            str((r.get("attributes") or {}).get("code") or "").lower(),
+                            str((r.get("attributes") or {}).get("name") or "").lower(),
+                        }
+                    ),
+                    None,
+                )
+                if not (listing.get("pagination") or {}).get("has_more"):
+                    break
+                offset += PAGE_SIZE
+            if found is None:
+                raise LookupError(f"Bugcrowd engagement '{engagement}' not found among those this token can see.")
+        engagement_id = str(found.get("id"))
+        scope = dict(await get(f"/v1/engagements/{engagement_id}/scope"))
+        brief = dict(await get(f"/v1/engagements/{engagement_id}/brief", optional=True))
+        return dict(found), scope, brief

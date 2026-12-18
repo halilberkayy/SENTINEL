@@ -333,6 +333,19 @@ __all__ = ["program_cli"]
     help="Intigriti program handle or id: fetch the scope from the Researcher API (INTIGRITI_API_TOKEN).",
 )
 @click.option(
+    "--bugcrowd",
+    "bugcrowd_engagement",
+    default=None,
+    help="Bugcrowd engagement code, name or id: fetch the scope from the Hacker API (BUGCROWD_API_TOKEN).",
+)
+@click.option(
+    "--bugcrowd-region",
+    type=click.Choice(["us", "eu"]),
+    default="us",
+    show_default=True,
+    help="Bugcrowd platform the token was created on.",
+)
+@click.option(
     "--file",
     "scope_file",
     type=click.Path(dir_okay=False, exists=True),
@@ -357,6 +370,8 @@ def program_import_scope(
     platform: str,
     handle: str | None,
     intigriti_program: str | None,
+    bugcrowd_engagement: str | None,
+    bugcrowd_region: str,
     scope_file: str | None,
     program_url: str,
     force: bool,
@@ -366,18 +381,22 @@ def program_import_scope(
     """Create a program from the platform's scope instead of typing it in.
 
     The HackerOne API reads HACKERONE_API_USERNAME and HACKERONE_API_TOKEN from the environment;
-    the Intigriti Researcher API reads INTIGRITI_API_TOKEN.
+    the Intigriti Researcher API reads INTIGRITI_API_TOKEN; the Bugcrowd Hacker API reads
+    BUGCROWD_API_TOKEN (as copied from the API credentials page, scope read:engagement_list).
     """
     import os
 
     from sentinel_dast.core.scope_import import (
         ScopeImportError,
+        assets_from_bugcrowd,
         assets_from_hackerone_csv,
         assets_from_hackerone_json,
         assets_from_intigriti,
         assets_from_text,
+        fetch_bugcrowd_engagement,
         fetch_hackerone_scope,
         fetch_intigriti_program,
+        notes_from_bugcrowd,
         program_from_import,
         rules_from_intigriti,
     )
@@ -385,8 +404,8 @@ def program_import_scope(
     rules_text = ""
     platform_rules = None
     extra_notes: list[str] = []
-    if sum(bool(x) for x in (handle, intigriti_program, scope_file)) != 1:
-        raise click.UsageError("Give exactly one of --handle, --intigriti or --file.")
+    if sum(bool(x) for x in (handle, intigriti_program, bugcrowd_engagement, scope_file)) != 1:
+        raise click.UsageError("Give exactly one of --handle, --intigriti, --bugcrowd or --file.")
     store = ProgramStore()
     if store.path_for(program_id).exists() and not force:
         raise click.UsageError(f"Program '{program_id}' exists; pass --force to overwrite it.")
@@ -419,6 +438,26 @@ def program_import_scope(
         platform = "intigriti"
         name = name or str(details.get("name") or "") or None
         program_url = program_url or str((details.get("webLinks") or {}).get("detail") or "")
+    elif bugcrowd_engagement:
+        token = os.getenv("BUGCROWD_API_TOKEN")
+        if not token:
+            raise click.UsageError(
+                "Set BUGCROWD_API_TOKEN (a Hacker API token with read:engagement_list) to use --bugcrowd."
+            )
+        try:
+            engagement, bc_scope, bc_brief = asyncio.run(
+                fetch_bugcrowd_engagement(bugcrowd_engagement, token, region=bugcrowd_region)
+            )
+            assets = assets_from_bugcrowd(bc_scope)
+        except (PermissionError, LookupError, RuntimeError, ScopeImportError) as exc:
+            console.print(f"[red]{exc}[/red]")
+            sys.exit(1)
+        extra_notes = notes_from_bugcrowd(engagement, bc_scope)
+        rules_text = "\n".join(
+            str(bc_brief.get(key) or "") for key in ("description", "targets_overview", "additional_information")
+        )
+        platform = "bugcrowd"
+        name = name or str((engagement.get("attributes") or {}).get("name") or "") or None
     else:
         with open(str(scope_file), encoding="utf-8") as handle_file:
             text = handle_file.read()
